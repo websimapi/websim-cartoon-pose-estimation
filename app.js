@@ -1781,6 +1781,73 @@ document.addEventListener('DOMContentLoaded', async () => {
         generateCharacterBones();
     }
     
+    // Function to simplify outline for collision detection
+    function simplifyCharacterOutline(points, tolerance) {
+        if (points.length <= 2) return points;
+        
+        // Implementation of Ramer-Douglas-Peucker algorithm
+        // Find the point with the maximum distance from the line between the first and last points
+        let maxDistance = 0;
+        let maxIndex = 0;
+        const start = points[0];
+        const end = points[points.length - 1];
+        
+        for (let i = 1; i < points.length - 1; i++) {
+            const distance = perpendicularDistance(points[i], start, end);
+            if (distance > maxDistance) {
+                maxDistance = distance;
+                maxIndex = i;
+            }
+        }
+        
+        // If the maximum distance is greater than the tolerance, recursively simplify
+        if (maxDistance > tolerance) {
+            const leftSubPath = simplifyCharacterOutline(points.slice(0, maxIndex + 1), tolerance);
+            const rightSubPath = simplifyCharacterOutline(points.slice(maxIndex), tolerance);
+            
+            // Combine the results, removing the duplicate point at the junction
+            return [...leftSubPath.slice(0, -1), ...rightSubPath];
+        }
+        
+        // If no point is far enough from the line, return just the start and end points
+        return [start, end];
+    }
+
+    // Helper function to calculate perpendicular distance from a point to a line
+    function perpendicularDistance(point, lineStart, lineEnd) {
+        // Formula to calculate the perpendicular distance
+        const A = point.x - lineStart.x;
+        const B = point.y - lineStart.y;
+        const C = lineEnd.x - lineStart.x;
+        const D = lineEnd.y - lineStart.y;
+        
+        const dot = A * C + B * D;
+        const lenSq = C * C + D * D;
+        let param = -1;
+        
+        if (lenSq !== 0) {
+            param = dot / lenSq;
+        }
+        
+        let xx, yy;
+        
+        if (param < 0) {
+            xx = lineStart.x;
+            yy = lineStart.y;
+        } else if (param > 1) {
+            xx = lineEnd.x;
+            yy = lineEnd.y;
+        } else {
+            xx = lineStart.x + param * C;
+            yy = lineStart.y + param * D;
+        }
+        
+        const dx = point.x - xx;
+        const dy = point.y - yy;
+        
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+
     // Generate character bones based on outline
     function generateCharacterBones() {
         // Find center of mass
