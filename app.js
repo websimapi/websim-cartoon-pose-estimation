@@ -142,7 +142,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         reader.readAsDataURL(file);
     });
 
-    // Function to generate an image using LLM
+    // Improved function to generate an image using LLM
     async function generateImageWithLLM() {
         if (!llmPromptInput.value.trim()) {
             alert('Please enter a description for the character');
@@ -155,8 +155,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             
             updateProcessingStep('step-generate');
 
-            // Append instruction for solid background
-            const enhancedPrompt = `${llmPromptInput.value.trim()}. The character should be on a solid light blue background. Make the character stand out clearly against the background. The character should be a simple cartoon style with clear outlines.`;
+            // Enhanced prompt with more specific background instructions
+            const enhancedPrompt = `${llmPromptInput.value.trim()}. The character should be on a solid light blue background (#add8e6). Make the character stand out clearly against the background with simple black outlines. Make the character take up most of the image with a simple cartoon style.`;
             
             // Generate image using LLM
             const result = await websim.imageGen({
@@ -175,7 +175,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 originalImage.onload = async () => {
                     // Process the image to remove background
                     await processGeneratedImage(originalImage);
-                    preloader.style.display = 'none';
                 };
                 originalImage.onerror = () => {
                     preloader.style.display = 'none';
@@ -193,85 +192,265 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    // Process the generated image (remove background, etc.)
+    // Improved process for generated image with better background removal
     async function processGeneratedImage(image) {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        
-        canvas.width = image.width;
-        canvas.height = image.height;
-        
-        // Draw the original image
-        ctx.drawImage(image, 0, 0);
-        
-        // Get image data
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const data = imageData.data;
-        
-        // Define background color range to remove (light blue)
-        const blueThreshold = 180; // Light blue threshold
-        const colorDifference = 80; // Tolerance for background color detection
-        
-        // Process pixels to make background transparent
-        for (let i = 0; i < data.length; i += 4) {
-            const r = data[i];
-            const g = data[i + 1];
-            const b = data[i + 2];
+        try {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
             
-            // If pixel matches background color criteria, make transparent
-            if (b > blueThreshold && b > r + colorDifference && b > g + colorDifference/2) {
-                data[i + 3] = 0; // Set alpha to 0 (transparent)
+            canvas.width = image.width;
+            canvas.height = image.height;
+            
+            // Draw the original image
+            ctx.drawImage(image, 0, 0);
+            
+            // Get image data
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const data = imageData.data;
+            
+            // Improved background removal with multiple approaches
+            
+            // 1. Find the most common background color (assuming it's the majority color)
+            const colorCounts = {};
+            for (let i = 0; i < data.length; i += 4) {
+                // Skip fully transparent pixels
+                if (data[i + 3] === 0) continue;
+                
+                // Create a color key with some rounding to group similar colors
+                const r = Math.floor(data[i] / 10) * 10;
+                const g = Math.floor(data[i + 1] / 10) * 10;
+                const b = Math.floor(data[i + 2] / 10) * 10;
+                const colorKey = `${r},${g},${b}`;
+                
+                colorCounts[colorKey] = (colorCounts[colorKey] || 0) + 1;
             }
+            
+            // Find the most frequent color (likely the background)
+            let mostFrequentColor = null;
+            let maxCount = 0;
+            
+            for (const colorKey in colorCounts) {
+                if (colorCounts[colorKey] > maxCount) {
+                    mostFrequentColor = colorKey;
+                    maxCount = colorCounts[colorKey];
+                }
+            }
+            
+            // Parse the most frequent color
+            let bgColor = { r: 0, g: 0, b: 0 };
+            if (mostFrequentColor) {
+                const [r, g, b] = mostFrequentColor.split(',').map(Number);
+                bgColor = { r, g, b };
+            }
+            
+            console.log("Detected background color:", bgColor);
+            
+            // Check if it's likely a blue background (with some tolerance)
+            const isBlueBackground = bgColor.b > bgColor.r + 30 && bgColor.b > bgColor.g + 15;
+            
+            // 2. Process pixels with adaptive color removal
+            const tolerance = isBlueBackground ? 40 : 20; // Higher tolerance for blue backgrounds
+            
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                
+                // Distance from background color
+                const colorDistance = Math.sqrt(
+                    Math.pow(r - bgColor.r, 2) + 
+                    Math.pow(g - bgColor.g, 2) + 
+                    Math.pow(b - bgColor.b, 2)
+                );
+                
+                // Additional blue-specific checks for light blue backgrounds
+                const isBlue = b > r + 30 && b > g + 15 && b > 120;
+                
+                // Make pixel transparent if it matches background criteria
+                if (colorDistance < tolerance || isBlue) {
+                    data[i + 3] = 0; // Set alpha to 0 (transparent)
+                }
+            }
+            
+            // 3. Apply edge-aware smoothing to improve the edges
+            for (let y = 1; y < canvas.height - 1; y++) {
+                for (let x = 1; x < canvas.width - 1; x++) {
+                    const idx = (y * canvas.width + x) * 4;
+                    
+                    // Skip fully transparent or fully opaque pixels
+                    if (data[idx + 3] === 0 || data[idx + 3] === 255) continue;
+                    
+                    // Check surrounding pixels
+                    let transparentNeighbors = 0;
+                    let opaqueNeighbors = 0;
+                    
+                    for (let dy = -1; dy <= 1; dy++) {
+                        for (let dx = -1; dx <= 1; dx++) {
+                            if (dx === 0 && dy === 0) continue;
+                            
+                            const nx = x + dx;
+                            const ny = y + dy;
+                            if (nx < 0 || nx >= canvas.width || ny < 0 || ny >= canvas.height) continue;
+                            
+                            const nIdx = (ny * canvas.width + nx) * 4;
+                            if (data[nIdx + 3] < 10) {
+                                transparentNeighbors++;
+                            } else if (data[nIdx + 3] > 200) {
+                                opaqueNeighbors++;
+                            }
+                        }
+                    }
+                    
+                    // Improve edge based on neighbor counts
+                    if (transparentNeighbors > 5) {
+                        data[idx + 3] = 0; // More transparent neighbors -> make transparent
+                    } else if (opaqueNeighbors > 5) {
+                        data[idx + 3] = 255; // More opaque neighbors -> make opaque
+                    }
+                }
+            }
+            
+            // Put the processed image data back to canvas
+            ctx.putImageData(imageData, 0, 0);
+            
+            // Update the input canvas with processed image
+            inputCanvas.width = canvas.width;
+            inputCanvas.height = canvas.height;
+            const inputCtx = inputCanvas.getContext('2d');
+            inputCtx.clearRect(0, 0, inputCanvas.width, inputCanvas.height);
+            inputCtx.drawImage(canvas, 0, 0);
+            
+            // Set the original image to the processed canvas
+            const processedImageUrl = canvas.toDataURL('image/png');
+            
+            // Create a new image with the processed data to ensure it's fully loaded
+            const processedImage = new Image();
+            processedImage.crossOrigin = "Anonymous";
+            
+            processedImage.onload = async () => {
+                originalImage = processedImage;
+                
+                // Continue processing with sequence control
+                updateProcessingStep('step-analyze');
+                
+                // Wait for the image to be fully rendered before pose detection
+                setTimeout(async () => {
+                    try {
+                        await detectPoseAndObjects();
+                        updateProcessingStep('step-3d');
+                        await create3DSplineFromOutline(originalImage.src);
+                        preloader.style.display = 'none';
+                    } catch (error) {
+                        console.error("Error in pose detection:", error);
+                        // Even if pose detection fails, try to create 3D spline
+                        updateProcessingStep('step-3d');
+                        await create3DSplineFromOutline(originalImage.src);
+                        preloader.style.display = 'none';
+                    }
+                }, 500); // Wait 500ms to ensure the image is fully processed
+            };
+            
+            processedImage.onerror = () => {
+                console.error("Error loading processed image");
+                preloader.style.display = 'none';
+            };
+            
+            processedImage.src = processedImageUrl;
+            
+        } catch (error) {
+            console.error("Image processing error:", error);
+            preloader.style.display = 'none';
+            alert("Error processing image: " + error.message);
         }
-        
-        // Put the processed image data back to canvas
-        ctx.putImageData(imageData, 0, 0);
-        
-        // Update the input canvas with processed image
-        inputCanvas.width = canvas.width;
-        inputCanvas.height = canvas.height;
-        inputCtx = inputCanvas.getContext('2d');
-        inputCtx.clearRect(0, 0, inputCanvas.width, inputCanvas.height);
-        inputCtx.drawImage(canvas, 0, 0);
-        
-        // Set the original image to the processed canvas
-        originalImage.src = canvas.toDataURL('image/png');
-        
-        // Continue processing
-        updateProcessingStep('step-analyze');
-        await detectPoseAndObjects();
-        updateProcessingStep('step-3d');
-        await create3DSplineFromOutline(originalImage.src);
     }
 
+    // Improved pose detection with better error handling for cartoon characters
     async function detectPoseAndObjects() {
-        if (!imageUpload.files.length && !originalImage) {
-            alert('Please upload an image or wait for the default image to load');
+        if (!originalImage) {
+            console.error('No image available for detection');
             return;
         }
 
         clearPreviousResults();
 
         try {
-            // Pose detection
-            const poseEstimation = await poseModel.estimatePoses(originalImage);
+            console.log("Starting pose detection...");
+            // Pose detection with enhanced parameters for cartoon images
+            const poseEstimation = await poseModel.estimatePoses(originalImage, {
+                modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
+                enableSmoothing: true,
+                minPoseScore: 0.15,  // Lower threshold for cartoon characters
+                multiPoseMaxDimension: 256
+            });
+            
+            console.log("Pose detection result:", poseEstimation);
             
             // Object detection
-            const objectDetection = await objectModel.detect(originalImage);
+            const objectDetection = await objectModel.detect(originalImage, {
+                score: 0.3,  // Lower threshold
+                maxResults: 10
+            });
+            
+            console.log("Object detection result:", objectDetection);
 
-            if (poseEstimation.length > 0) {
+            // If no pose detected, attempt to create a basic pose estimation
+            if (!poseEstimation.length) {
+                console.log("No pose detected, creating fallback pose");
+                // Create a fallback pose based on the image dimensions
+                const fallbackPose = createFallbackPose(originalImage);
+                detectedPose = fallbackPose;
+                detectedObjects = objectDetection;
+                
+                // Draw the fallback pose
+                drawPoseKeypoints(fallbackPose);
+                resultText.textContent = 'Limited pose detection for cartoon character.';
+            } else {
                 detectedPose = poseEstimation[0];
                 detectedObjects = objectDetection;
                 
                 drawPoseKeypoints(detectedPose);
                 analyzeHandObjects(detectedPose, objectDetection);
-            } else {
-                resultText.textContent = 'Pose not detected';
             }
         } catch (error) {
             console.error('Analysis error:', error);
             resultText.textContent = 'Failed to detect pose';
+            
+            // Create fallback pose if detection fails
+            const fallbackPose = createFallbackPose(originalImage);
+            detectedPose = fallbackPose;
+            drawPoseKeypoints(fallbackPose);
         }
+    }
+
+    // Create a basic pose estimation for cartoon characters when detection fails
+    function createFallbackPose(image) {
+        const centerX = image.width / 2;
+        const centerY = image.height / 2;
+        const headY = centerY - image.height * 0.25;
+        const footY = centerY + image.height * 0.4;
+        
+        return {
+            keypoints: [
+                { name: 'nose', x: centerX, y: headY, score: 0.9 },
+                { name: 'left_eye', x: centerX - 20, y: headY - 10, score: 0.8 },
+                { name: 'right_eye', x: centerX + 20, y: headY - 10, score: 0.8 },
+                { name: 'left_ear', x: centerX - 40, y: headY, score: 0.7 },
+                { name: 'right_ear', x: centerX + 40, y: headY, score: 0.7 },
+                { name: 'left_shoulder', x: centerX - 60, y: centerY - 50, score: 0.9 },
+                { name: 'right_shoulder', x: centerX + 60, y: centerY - 50, score: 0.9 },
+                { name: 'left_elbow', x: centerX - 90, y: centerY, score: 0.8 },
+                { name: 'right_elbow', x: centerX + 90, y: centerY, score: 0.8 },
+                { name: 'left_wrist', x: centerX - 110, y: centerY + 50, score: 0.7 },
+                { name: 'right_wrist', x: centerX + 110, y: centerY + 50, score: 0.7 },
+                { name: 'left_hip', x: centerX - 40, y: centerY + 80, score: 0.9 },
+                { name: 'right_hip', x: centerX + 40, y: centerY + 80, score: 0.9 },
+                { name: 'left_knee', x: centerX - 50, y: centerY + 150, score: 0.8 },
+                { name: 'right_knee', x: centerX + 50, y: centerY + 150, score: 0.8 },
+                { name: 'left_ankle', x: centerX - 55, y: footY, score: 0.7 },
+                { name: 'right_ankle', x: centerX + 55, y: footY, score: 0.7 }
+            ],
+            score: 0.7
+        };
     }
 
     function drawPoseKeypoints(pose) {
