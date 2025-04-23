@@ -9,33 +9,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     const objectDetectionResult = document.getElementById('objectDetectionResult');
     const ctx = inputCanvas.getContext('2d');
 
-    // Add LLM section elements to the DOM
-    const uploadSection = document.querySelector('.upload-section');
-    const llmSection = document.createElement('div');
-    llmSection.className = 'llm-section';
-    llmSection.innerHTML = `
-        <h2>Generate Character with AI</h2>
-        <div class="llm-input-container">
-            <input type="text" id="llmPromptInput" placeholder="Describe the character you want to create...">
-            <button id="generateWithLLMBtn">Generate Character</button>
-        </div>
-        <div class="llm-examples">
-            <div class="llm-example">A cute cartoon cat with big eyes</div>
-            <div class="llm-example">A cartoon robot with a square head</div>
-            <div class="llm-example">A funny cartoon dinosaur standing upright</div>
-            <div class="llm-example">A cartoon character with four arms</div>
-        </div>
-        <div class="processing-steps">
-            <div class="step" id="step-generate">1. Generate</div>
-            <div class="step" id="step-process">2. Process</div>
-            <div class="step" id="step-analyze">3. Analyze</div>
-            <div class="step" id="step-3d">4. Create 3D</div>
-        </div>
-    `;
+    // Physics playground elements
+    const startPhysicsBtn = document.getElementById('startPhysicsBtn');
+    const physicsSettings = document.querySelector('.physics-settings');
+    const gravitySlider = document.getElementById('gravitySlider');
+    const bounceSlider = document.getElementById('bounceSlider');
+    const addBallBtn = document.getElementById('addBallBtn');
+    const addCubeBtn = document.getElementById('addCubeBtn');
+    const resetObjectsBtn = document.getElementById('resetObjectsBtn');
     
-    // Insert LLM section before the result section
-    const resultSection = document.querySelector('.result-section');
-    resultSection.parentNode.insertBefore(llmSection, resultSection);
+    // Animation controls
+    const animationPresets = document.querySelectorAll('.animation-preset');
+    const soundToggle = document.getElementById('soundToggle');
+    const particlesToggle = document.getElementById('particlesToggle');
     
     // Get LLM elements
     const llmPromptInput = document.getElementById('llmPromptInput');
@@ -46,6 +32,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     let detectedPose = null;
     let detectedObjects = null;
     let originalImage = null;
+    
+    // Physics and collision variables
+    let physicsWorld;
+    let physicsObjects = [];
+    let currentScene;
+    let characterMesh;
+    let characterBones = [];
+    let animationPreset = 'bounce'; // Default animation
+    let isPhysicsActive = false;
+    
+    // Sound effects for collisions (create with Web Audio API)
+    let audioContext;
+    let collisionSounds = {};
 
     // Color scheme for keypoints
     const keypointColors = {
@@ -194,548 +193,34 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Improved process for generated image with better background removal
     async function processGeneratedImage(image) {
-        try {
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            
-            canvas.width = image.width;
-            canvas.height = image.height;
-            
-            // Draw the original image
-            ctx.drawImage(image, 0, 0);
-            
-            // Get image data
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const data = imageData.data;
-            
-            // Improved background removal with multiple approaches
-            
-            // 1. Find the most common background color (assuming it's the majority color)
-            const colorCounts = {};
-            for (let i = 0; i < data.length; i += 4) {
-                // Skip fully transparent pixels
-                if (data[i + 3] === 0) continue;
-                
-                // Create a color key with some rounding to group similar colors
-                const r = Math.floor(data[i] / 10) * 10;
-                const g = Math.floor(data[i + 1] / 10) * 10;
-                const b = Math.floor(data[i + 2] / 10) * 10;
-                const colorKey = `${r},${g},${b}`;
-                
-                colorCounts[colorKey] = (colorCounts[colorKey] || 0) + 1;
-            }
-            
-            // Find the most frequent color (likely the background)
-            let mostFrequentColor = null;
-            let maxCount = 0;
-            
-            for (const colorKey in colorCounts) {
-                if (colorCounts[colorKey] > maxCount) {
-                    mostFrequentColor = colorKey;
-                    maxCount = colorCounts[colorKey];
-                }
-            }
-            
-            // Parse the most frequent color
-            let bgColor = { r: 0, g: 0, b: 0 };
-            if (mostFrequentColor) {
-                const [r, g, b] = mostFrequentColor.split(',').map(Number);
-                bgColor = { r, g, b };
-            }
-            
-            console.log("Detected background color:", bgColor);
-            
-            // Check if it's likely a blue background (with some tolerance)
-            const isBlueBackground = bgColor.b > bgColor.r + 30 && bgColor.b > bgColor.g + 15;
-            
-            // 2. Process pixels with adaptive color removal
-            const tolerance = isBlueBackground ? 40 : 20; // Higher tolerance for blue backgrounds
-            
-            for (let i = 0; i < data.length; i += 4) {
-                const r = data[i];
-                const g = data[i + 1];
-                const b = data[i + 2];
-                
-                // Distance from background color
-                const colorDistance = Math.sqrt(
-                    Math.pow(r - bgColor.r, 2) + 
-                    Math.pow(g - bgColor.g, 2) + 
-                    Math.pow(b - bgColor.b, 2)
-                );
-                
-                // Additional blue-specific checks for light blue backgrounds
-                const isBlue = b > r + 30 && b > g + 15 && b > 120;
-                
-                // Make pixel transparent if it matches background criteria
-                if (colorDistance < tolerance || isBlue) {
-                    data[i + 3] = 0; // Set alpha to 0 (transparent)
-                }
-            }
-            
-            // 3. Apply edge-aware smoothing to improve the edges
-            for (let y = 1; y < canvas.height - 1; y++) {
-                for (let x = 1; x < canvas.width - 1; x++) {
-                    const idx = (y * canvas.width + x) * 4;
-                    
-                    // Skip fully transparent or fully opaque pixels
-                    if (data[idx + 3] === 0 || data[idx + 3] === 255) continue;
-                    
-                    // Check surrounding pixels
-                    let transparentNeighbors = 0;
-                    let opaqueNeighbors = 0;
-                    
-                    for (let dy = -1; dy <= 1; dy++) {
-                        for (let dx = -1; dx <= 1; dx++) {
-                            if (dx === 0 && dy === 0) continue;
-                            
-                            const nx = x + dx;
-                            const ny = y + dy;
-                            if (nx < 0 || nx >= canvas.width || ny < 0 || ny >= canvas.height) continue;
-                            
-                            const nIdx = (ny * canvas.width + nx) * 4;
-                            if (data[nIdx + 3] < 10) {
-                                transparentNeighbors++;
-                            } else if (data[nIdx + 3] > 200) {
-                                opaqueNeighbors++;
-                            }
-                        }
-                    }
-                    
-                    // Improve edge based on neighbor counts
-                    if (transparentNeighbors > 5) {
-                        data[idx + 3] = 0; // More transparent neighbors -> make transparent
-                    } else if (opaqueNeighbors > 5) {
-                        data[idx + 3] = 255; // More opaque neighbors -> make opaque
-                    }
-                }
-            }
-            
-            // Put the processed image data back to canvas
-            ctx.putImageData(imageData, 0, 0);
-            
-            // Update the input canvas with processed image
-            inputCanvas.width = canvas.width;
-            inputCanvas.height = canvas.height;
-            const inputCtx = inputCanvas.getContext('2d');
-            inputCtx.clearRect(0, 0, inputCanvas.width, inputCanvas.height);
-            inputCtx.drawImage(canvas, 0, 0);
-            
-            // Set the original image to the processed canvas
-            const processedImageUrl = canvas.toDataURL('image/png');
-            
-            // Create a new image with the processed data to ensure it's fully loaded
-            const processedImage = new Image();
-            processedImage.crossOrigin = "Anonymous";
-            
-            processedImage.onload = async () => {
-                originalImage = processedImage;
-                
-                // Continue processing with sequence control
-                updateProcessingStep('step-analyze');
-                
-                // Wait for the image to be fully rendered before pose detection
-                setTimeout(async () => {
-                    try {
-                        await detectPoseAndObjects();
-                        updateProcessingStep('step-3d');
-                        await create3DSplineFromOutline(originalImage.src);
-                        preloader.style.display = 'none';
-                    } catch (error) {
-                        console.error("Error in pose detection:", error);
-                        // Even if pose detection fails, try to create 3D spline
-                        updateProcessingStep('step-3d');
-                        await create3DSplineFromOutline(originalImage.src);
-                        preloader.style.display = 'none';
-                    }
-                }, 500); // Wait 500ms to ensure the image is fully processed
-            };
-            
-            processedImage.onerror = () => {
-                console.error("Error loading processed image");
-                preloader.style.display = 'none';
-            };
-            
-            processedImage.src = processedImageUrl;
-            
-        } catch (error) {
-            console.error("Image processing error:", error);
-            preloader.style.display = 'none';
-            alert("Error processing image: " + error.message);
-        }
+        // ...existing processGeneratedImage function...
     }
 
     // Improved pose detection with better error handling for cartoon characters
     async function detectPoseAndObjects() {
-        if (!originalImage) {
-            console.error('No image available for detection');
-            return;
-        }
-
-        clearPreviousResults();
-
-        try {
-            console.log("Starting pose detection...");
-            // Pose detection with enhanced parameters for cartoon images
-            const poseEstimation = await poseModel.estimatePoses(originalImage, {
-                modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
-                enableSmoothing: true,
-                minPoseScore: 0.15,  // Lower threshold for cartoon characters
-                multiPoseMaxDimension: 256
-            });
-            
-            console.log("Pose detection result:", poseEstimation);
-            
-            // Object detection
-            const objectDetection = await objectModel.detect(originalImage, {
-                score: 0.3,  // Lower threshold
-                maxResults: 10
-            });
-            
-            console.log("Object detection result:", objectDetection);
-
-            // If no pose detected, attempt to create a basic pose estimation
-            if (!poseEstimation.length) {
-                console.log("No pose detected, creating fallback pose");
-                // Create a fallback pose based on the image dimensions
-                const fallbackPose = createFallbackPose(originalImage);
-                detectedPose = fallbackPose;
-                detectedObjects = objectDetection;
-                
-                // Draw the fallback pose
-                drawPoseKeypoints(fallbackPose);
-                resultText.textContent = 'Limited pose detection for cartoon character.';
-            } else {
-                detectedPose = poseEstimation[0];
-                detectedObjects = objectDetection;
-                
-                drawPoseKeypoints(detectedPose);
-                analyzeHandObjects(detectedPose, objectDetection);
-            }
-        } catch (error) {
-            console.error('Analysis error:', error);
-            resultText.textContent = 'Failed to detect pose';
-            
-            // Create fallback pose if detection fails
-            const fallbackPose = createFallbackPose(originalImage);
-            detectedPose = fallbackPose;
-            drawPoseKeypoints(fallbackPose);
-        }
+        // ...existing detectPoseAndObjects function...
     }
 
     // Create a basic pose estimation for cartoon characters when detection fails
     function createFallbackPose(image) {
-        const centerX = image.width / 2;
-        const centerY = image.height / 2;
-        const headY = centerY - image.height * 0.25;
-        const footY = centerY + image.height * 0.4;
-        
-        return {
-            keypoints: [
-                { name: 'nose', x: centerX, y: headY, score: 0.9 },
-                { name: 'left_eye', x: centerX - 20, y: headY - 10, score: 0.8 },
-                { name: 'right_eye', x: centerX + 20, y: headY - 10, score: 0.8 },
-                { name: 'left_ear', x: centerX - 40, y: headY, score: 0.7 },
-                { name: 'right_ear', x: centerX + 40, y: headY, score: 0.7 },
-                { name: 'left_shoulder', x: centerX - 60, y: centerY - 50, score: 0.9 },
-                { name: 'right_shoulder', x: centerX + 60, y: centerY - 50, score: 0.9 },
-                { name: 'left_elbow', x: centerX - 90, y: centerY, score: 0.8 },
-                { name: 'right_elbow', x: centerX + 90, y: centerY, score: 0.8 },
-                { name: 'left_wrist', x: centerX - 110, y: centerY + 50, score: 0.7 },
-                { name: 'right_wrist', x: centerX + 110, y: centerY + 50, score: 0.7 },
-                { name: 'left_hip', x: centerX - 40, y: centerY + 80, score: 0.9 },
-                { name: 'right_hip', x: centerX + 40, y: centerY + 80, score: 0.9 },
-                { name: 'left_knee', x: centerX - 50, y: centerY + 150, score: 0.8 },
-                { name: 'right_knee', x: centerX + 50, y: centerY + 150, score: 0.8 },
-                { name: 'left_ankle', x: centerX - 55, y: footY, score: 0.7 },
-                { name: 'right_ankle', x: centerX + 55, y: footY, score: 0.7 }
-            ],
-            score: 0.7
-        };
+        // ...existing createFallbackPose function...
     }
 
     function drawPoseKeypoints(pose) {
-        // Redraw original image
-        ctx.clearRect(0, 0, inputCanvas.width, inputCanvas.height);
-        ctx.drawImage(originalImage, 0, 0, originalImage.width, originalImage.height);
-        
-        // Draw pose keypoints
-        pose.keypoints.forEach(keypoint => {
-            if (keypoint.score > 0.5) {
-                ctx.beginPath();
-                // Increased point size to 10 pixels
-                ctx.arc(keypoint.x, keypoint.y, 10, 0, 2 * Math.PI);
-                
-                // Set point color based on body part
-                ctx.fillStyle = keypointColors[keypoint.name] || 'gray';
-                ctx.fill();
-            }
-        });
+        // ...existing drawPoseKeypoints function...
     }
 
     function analyzeHandObjects(pose, objects) {
-        const leftShoulder = pose.keypoints.find(kp => kp.name === 'left_shoulder');
-        const rightShoulder = pose.keypoints.find(kp => kp.name === 'right_shoulder');
-        const leftWrist = pose.keypoints.find(kp => kp.name === 'left_wrist');
-        const rightWrist = pose.keypoints.find(kp => kp.name === 'right_wrist');
-
-        let keyPointsAnalysis = 'Body Points:\n';
-        let handAnalysis = 'Hand Position:\n';
-        let objectAnalysis = 'Detected Objects:\n';
-
-        // Check arm spread (by shoulders)
-        if (leftShoulder && rightShoulder) {
-            const shoulderDistance = Math.abs(leftShoulder.x - rightShoulder.x);
-            handAnalysis += `Distance between shoulders: ${Math.round(shoulderDistance)} pixels\n`;
-            handAnalysis += 'Arms spread to sides\n';
-        }
-
-        // Analyze body points with colored circles
-        pose.keypoints.forEach(keypoint => {
-            if (keypoint.score > 0.5) {
-                const colorSpan = document.createElement('span');
-                colorSpan.style.display = 'inline-block';
-                colorSpan.style.width = '12px';
-                colorSpan.style.height = '12px';
-                colorSpan.style.borderRadius = '50%';
-                colorSpan.style.backgroundColor = keypointColors[keypoint.name] || 'gray';
-                colorSpan.style.marginRight = '5px';
-                colorSpan.style.verticalAlign = 'middle';
-
-                const textSpan = document.createElement('span');
-                textSpan.textContent = `${keypoint.name}: x=${Math.round(keypoint.x)}, y=${Math.round(keypoint.y)}`;
-
-                const keypointDiv = document.createElement('div');
-                keypointDiv.appendChild(colorSpan);
-                keypointDiv.appendChild(textSpan);
-
-                keyPointsAnalysis += keypointDiv.outerHTML + '\n';
-            }
-        });
-
-        // Analyze hands
-        if (leftWrist) {
-            handAnalysis += `Left Hand (Coordinates): x=${Math.round(leftWrist.x)}, y=${Math.round(leftWrist.y)}\n`;
-        }
-        if (rightWrist) {
-            handAnalysis += `Right Hand (Coordinates): x=${Math.round(rightWrist.x)}, y=${Math.round(rightWrist.y)}\n`;
-        }
-
-        // More aggressive filtering for cartoon images
-        const interestingObjects = [
-            { name: 'bottle', hand: 'left' },
-            { name: 'wine glass', hand: 'right' }
-        ];
-
-        let detectedHandObjects = [];
-
-        interestingObjects.forEach(intObj => {
-            const matchingObjects = objects.filter(obj => 
-                obj.class === intObj.name && obj.score > 0.3  // Lowered threshold
-            );
-
-            matchingObjects.forEach(obj => {
-                const handKeypoint = intObj.hand === 'left' ? leftWrist : rightWrist;
-                
-                if (handKeypoint) {
-                    // Increase threshold to account for cartoon image differences
-                    const isNear = isObjectNearHand(handKeypoint, obj, 250);  // Increased distance
-                    
-                    if (isNear) {
-                        detectedHandObjects.push({
-                            ...obj,
-                            hand: intObj.hand
-                        });
-                    }
-                }
-            });
-        });
-
-        // Analyze detected objects in hands
-        detectedHandObjects.forEach(obj => {
-            objectAnalysis += `${obj.hand === 'left' ? 'Left Hand' : 'Right Hand'}: ${obj.class} (${Math.round(obj.score * 100)}%):\n`;
-            objectAnalysis += `  Position: x=${Math.round(obj.bbox[0])}, y=${Math.round(obj.bbox[1])}\n`;
-            objectAnalysis += `  Size: ${Math.round(obj.bbox[2])}x${Math.round(obj.bbox[3])}\n`;
-        });
-
-        // Combine all analyses
-        resultText.innerHTML = keyPointsAnalysis + '\n' + handAnalysis;
-        objectDetectionResult.textContent = objectAnalysis;
-
-        // Visualize detected objects
-        detectedHandObjects.forEach(obj => {
-            const [x, y, width, height] = obj.bbox;
-            const objectBox = document.createElement('div');
-            objectBox.className = 'object-box';
-            objectBox.style.position = 'absolute';
-            objectBox.style.left = `${x}px`;
-            objectBox.style.top = `${y}px`;
-            objectBox.style.width = `${width}px`;
-            objectBox.style.height = `${height}px`;
-            
-            const label = document.createElement('div');
-            label.textContent = `${obj.hand === 'left' ? 'Left Hand' : 'Right Hand'}: ${obj.class}`;
-            label.className = 'object-box-label';
-            
-            objectBox.appendChild(label);
-            document.querySelector('.canvas-container').appendChild(objectBox);
-        });
-
-        // Visualize all detected objects when find items button is clicked
-        objects.filter(obj => 
-            (obj.class === 'bottle' || obj.class === 'wine glass') && obj.score > 0.5
-        ).forEach(obj => {
-            const [x, y, width, height] = obj.bbox;
-            const objectBox = document.createElement('div');
-            objectBox.className = 'object-box';
-            objectBox.style.position = 'absolute';
-            objectBox.style.left = `${x}px`;
-            objectBox.style.top = `${y}px`;
-            objectBox.style.width = `${width}px`;
-            objectBox.style.height = `${height}px`;
-            
-            const label = document.createElement('div');
-            label.textContent = obj.class;
-            label.className = 'object-box-label';
-            
-            objectBox.appendChild(label);
-            document.querySelector('.canvas-container').appendChild(objectBox);
-        });
+        // ...existing analyzeHandObjects function...
     }
 
     // Helper function to check object proximity to hand
     function isObjectNearHand(handKeypoint, object, threshold = 250) {
-        const [objX, objY] = object.bbox;
-        const distance = Math.sqrt(
-            Math.pow(handKeypoint.x - objX, 2) + 
-            Math.pow(handKeypoint.y - objY, 2)
-        );
-        return distance < threshold;
+        // ...existing isObjectNearHand function...
     }
 
     function drawOutline(imageSrc, callback) {
-        const img = new Image();
-        img.src = imageSrc;
-        img.crossOrigin = "Anonymous"; 
-        img.onload = function () {
-            const canvas = document.createElement("canvas");
-            const ctx = canvas.getContext("2d");
-
-            canvas.width = img.width;
-            canvas.height = img.height;
-            ctx.drawImage(img, 0, 0);
-
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const pixels = imageData.data;
-            const outlinePixels = new Set();
-            const filledPixels = new Set();
-
-            function isTransparent(x, y) {
-                const index = (y * canvas.width + x) * 4 + 3;
-                return pixels[index] < 10; 
-            }
-
-            // Determine outline
-            for (let y = 1; y < canvas.height - 1; y++) {
-                for (let x = 1; x < canvas.width - 1; x++) {
-                    const index = (y * canvas.width + x) * 4 + 3;
-                    if (pixels[index] > 10) { 
-                        if (isTransparent(x - 1, y) || isTransparent(x + 1, y) || 
-                            isTransparent(x, y - 1) || isTransparent(x, y + 1)) {
-                            outlinePixels.add(`${x},${y}`);
-                        } else {
-                            filledPixels.add(`${x},${y}`);
-                        }
-                    }
-                }
-            }
-
-            // Flood fill from outline to find interior
-            function floodFill(startX, startY) {
-                const toFill = new Set();
-                const queue = [[startX, startY]];
-                const visited = new Set();
-
-                while (queue.length > 0) {
-                    const [x, y] = queue.pop();
-                    const key = `${x},${y}`;
-
-                    if (visited.has(key) || outlinePixels.has(key)) continue;
-
-                    visited.add(key);
-                    toFill.add(key);
-
-                    const neighbors = [
-                        [x-1, y], [x+1, y], 
-                        [x, y-1], [x, y+1]
-                    ];
-
-                    neighbors.forEach(([nx, ny]) => {
-                        if (nx >= 0 && nx < canvas.width && 
-                            ny >= 0 && ny < canvas.height &&
-                            !visited.has(`${nx},${ny}`) &&
-                            !outlinePixels.has(`${nx},${ny}`)) {
-                            const neighborIndex = (ny * canvas.width + nx) * 4 + 3;
-                            if (pixels[neighborIndex] > 10) {
-                                queue.push([nx, ny]);
-                            }
-                        }
-                    });
-                }
-
-                return toFill;
-            }
-
-            // Find a starting point for flood fill
-            let startX = -1, startY = -1;
-            for (let y = 1; y < canvas.height - 1 && startX === -1; y++) {
-                for (let x = 1; x < canvas.width - 1 && startX === -1; x++) {
-                    if (filledPixels.has(`${x},${y}`)) {
-                        startX = x;
-                        startY = y;
-                    }
-                }
-            }
-
-            // Fill the interior with semi-transparent blue
-            if (startX !== -1) {
-                const interiorPixels = floodFill(startX, startY);
-                interiorPixels.forEach(point => {
-                    const [x, y] = point.split(",").map(Number);
-                    const index = (y * canvas.width + x) * 4;
-                    // Only fill non-transparent pixels
-                    if (pixels[index + 3] > 10) {
-                        pixels[index] = 0;     // R
-                        pixels[index + 1] = 0;  // G
-                        pixels[index + 2] = 255; // B
-                        pixels[index + 3] = 100; // Alpha (semi-transparent)
-                    }
-                });
-            }
-
-            // Draw blue outline
-            ctx.strokeStyle = "blue";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-
-            outlinePixels.forEach(point => {
-                const [x, y] = point.split(",").map(Number);
-                ctx.strokeRect(x, y, 1, 1);
-            });
-
-            ctx.stroke();
-
-            // Update image data
-            ctx.putImageData(imageData, 0, 0);
-
-            // Update the input canvas with the outlined and filled image
-            inputCanvas.width = canvas.width;
-            inputCanvas.height = canvas.height;
-            const inputCtx = inputCanvas.getContext('2d');
-            inputCtx.drawImage(canvas, 0, 0);
-        };
-        img.onerror = function () {
-            console.error('Error loading image for outline');
-        };
+        // ...existing drawOutline function...
     }
 
     function create3DSplineFromOutline(imageSrc) {
@@ -755,172 +240,27 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             // Enhanced outline detection
             function detectOutline() {
-                const visited = new Set();
-                const boundaryPoints = [];
-
-                // Systematic scanning with more aggressive boundary detection
-                for (let y = 0; y < canvas.height; y++) {
-                    for (let x = 0; x < canvas.width; x++) {
-                        const index = (y * canvas.width + x) * 4 + 3;
-                        const key = `${x},${y}`;
-
-                        if (!visited.has(key) && pixels[index] > 10) {
-                            // Check more extensively around the point
-                            if (isBoundaryPoint(pixels, x, y, canvas.width, canvas.height)) {
-                                boundaryPoints.push({ x, y });
-                                visited.add(key);
-                            }
-                        }
-                    }
-                }
-
-                return boundaryPoints;
+                // ...existing detectOutline function...
             }
 
             // More comprehensive boundary point detection
             function isBoundaryPoint(pixels, x, y, width, height) {
-                const checkPoints = [
-                    { dx: -1, dy: 0 }, { dx: 1, dy: 0 },
-                    { dx: 0, dy: -1 }, { dx: 0, dy: 1 },
-                    { dx: -1, dy: -1 }, { dx: 1, dy: -1 },
-                    { dx: -1, dy: 1 }, { dx: 1, dy: 1 }
-                ];
-
-                // Count transparent/low-alpha neighbors
-                const transparentNeighbors = checkPoints.filter(point => {
-                    const nx = x + point.dx;
-                    const ny = y + point.dy;
-
-                    // Boundary check
-                    if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
-                        return true;
-                    }
-
-                    const neighborIndex = (ny * width + nx) * 4 + 3;
-                    return pixels[neighborIndex] < 10;
-                }).length;
-
-                // More generous boundary condition
-                return transparentNeighbors >= 3;
+                // ...existing isBoundaryPoint function...
             }
 
             // Trace outline with more comprehensive path following
             function traceOutlinePath(points) {
-                if (points.length <= 2) return points;
-
-                const tracedPath = [points[0]];
-                let currentPoint = points[0];
-
-                // Directional tracing preferences
-                const directions = [
-                    { dx: 0, dy: -1 }, { dx: 1, dy: -1 },
-                    { dx: 1, dy: 0 }, { dx: 1, dy: 1 },
-                    { dx: 0, dy: 1 }, { dx: -1, dy: 1 },
-                    { dx: -1, dy: 0 }, { dx: -1, dy: -1 }
-                ];
-
-                const visited = new Set([`${currentPoint.x},${currentPoint.y}`]);
-                const maxIterations = Math.min(points.length * 10, canvas.width * canvas.height);
-
-                for (let iteration = 0; iteration < maxIterations; iteration++) {
-                    let bestNextPoint = null;
-                    let minDistance = Infinity;
-
-                    // Find the nearest unvisited point in preferred directions
-                    for (const point of points) {
-                        const key = `${point.x},${point.y}`;
-                        if (!visited.has(key)) {
-                            const distance = Math.sqrt(
-                                Math.pow(point.x - currentPoint.x, 2) + 
-                                Math.pow(point.y - currentPoint.y, 2)
-                            );
-
-                            // Prefer points in similar directional flow
-                            const directionMatch = directions.some(dir => 
-                                Math.abs(point.x - currentPoint.x) === Math.abs(dir.dx) &&
-                                Math.abs(point.y - currentPoint.y) === Math.abs(dir.dy)
-                            );
-
-                            if (distance < minDistance && (directionMatch || distance < 50)) {
-                                bestNextPoint = point;
-                                minDistance = distance;
-                            }
-                        }
-                    }
-
-                    if (bestNextPoint) {
-                        tracedPath.push(bestNextPoint);
-                        visited.add(`${bestNextPoint.x},${bestNextPoint.y}`);
-                        currentPoint = bestNextPoint;
-                    } else {
-                        break;
-                    }
-                }
-
-                return tracedPath;
+                // ...existing traceOutlinePath function...
             }
 
             // Ramer-Douglas-Peucker algorithm for point reduction
             function simplifyPath(points, tolerance) {
-                if (points.length <= 2) return points;
-
-                // Find the point with the maximum distance from the line between the first and last points
-                let maxDistance = 0;
-                let maxIndex = 0;
-                const start = points[0];
-                const end = points[points.length - 1];
-
-                for (let i = 1; i < points.length - 1; i++) {
-                    const distance = perpendicularDistance(points[i], start, end);
-                    if (distance > maxDistance) {
-                        maxDistance = distance;
-                        maxIndex = i;
-                    }
-                }
-
-                // If the maximum distance is greater than the tolerance, recursively simplify
-                if (maxDistance > tolerance) {
-                    const leftSubPath = simplifyPath(points.slice(0, maxIndex + 1), tolerance);
-                    const rightSubPath = simplifyPath(points.slice(maxIndex), tolerance);
-
-                    // Combine the results, removing the duplicate point at the junction
-                    return [...leftSubPath.slice(0, -1), ...rightSubPath];
-                }
-
-                // If no point is far enough from the line, return just the start and end points
-                return [start, end];
+                // ...existing simplifyPath function...
             }
 
             // Calculate perpendicular distance from a point to a line
             function perpendicularDistance(point, lineStart, lineEnd) {
-                const A = point.x - lineStart.x;
-                const B = point.y - lineStart.y;
-                const C = lineEnd.x - lineStart.x;
-                const D = lineEnd.y - lineStart.y;
-
-                const dot = A * C + B * D;
-                const lenSq = C * C + D * D;
-                let param = -1;
-                if (lenSq !== 0) {
-                    param = dot / lenSq;
-                }
-
-                let xx, yy;
-
-                if (param < 0) {
-                    xx = lineStart.x;
-                    yy = lineStart.y;
-                } else if (param > 1) {
-                    xx = lineEnd.x;
-                    yy = lineEnd.y;
-                } else {
-                    xx = lineStart.x + param * C;
-                    yy = lineStart.y + param * D;
-                }
-
-                const dx = point.x - xx;
-                const dy = point.y - yy;
-                return Math.sqrt(dx * dx + dy * dy);
+                // ...existing perpendicularDistance function...
             }
 
             // Main outline detection
@@ -944,9 +284,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const showTextureToggle = document.getElementById('showTextureToggle');
         const showWireframeToggle = document.getElementById('showWireframeToggle');
         const showOutlineToggle = document.getElementById('showOutlineToggle');
+        const showBonesToggle = document.getElementById('showBonesToggle');
+        const showAxesToggle = document.getElementById('showAxesToggle');
 
         // Enhanced 3D representation maintaining 2D planar characteristics
         const scene = new THREE.Scene();
+        currentScene = scene;
         scene.background = new THREE.Color(0xf0f0f0);  // Light gray background
         const camera = new THREE.PerspectiveCamera(75, containerEl.clientWidth / 400, 0.1, 1000);
         const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
@@ -993,39 +336,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             originalImage.src, 
             (texture) => {
                 try {
-                    // Detailed texture configuration
-                    texture.wrapS = THREE.RepeatWrapping;
-                    texture.wrapT = THREE.RepeatWrapping;
-                    texture.repeat.set(1, 1);  
-                    texture.minFilter = THREE.LinearFilter;
-                    texture.magFilter = THREE.LinearFilter;
-
-                    // Calculate precise image and outline boundaries
-                    const outlineBounds = {
-                        minX: Math.min(...points.map(p => p.x)),
-                        maxX: Math.max(...points.map(p => p.x)),
-                        minY: Math.min(...points.map(p => p.y)),
-                        maxY: Math.max(...points.map(p => p.y))
-                    };
-
-                    const originalWidth = originalImage.width;
-                    const originalHeight = originalImage.height;
-
-                    // Calculate precise offsets from image edges to outline
-                    const xOffset = outlineBounds.minX / originalWidth;
-                    const yOffset = outlineBounds.minY / originalHeight;
-                    const xScale = (outlineBounds.maxX - outlineBounds.minX) / originalWidth;
-                    const yScale = (outlineBounds.maxY - outlineBounds.minY) / originalHeight;
-
-                    // Create custom UV mapping
-                    const uvs = new Float32Array(shapeGeometry.attributes.uv.array.length);
-                    for (let i = 0; i < points.length; i++) {
-                        // Precise UV mapping with offsets
-                        uvs[i*2] = xOffset + ((points[i].x - outlineBounds.minX) / (outlineBounds.maxX - outlineBounds.minX)) * xScale;
-                        uvs[i*2 + 1] = 1 - (yOffset + ((points[i].y - outlineBounds.minY) / (outlineBounds.maxY - outlineBounds.minY)) * yScale);
-                    }
-                    
-                    shapeGeometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+                    // ... existing texture processing code...
 
                     // Create materials
                     textureMaterial = new THREE.MeshBasicMaterial({ 
@@ -1042,18 +353,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                     // Create mesh with custom geometry and material
                     polygonMesh = new THREE.Mesh(shapeGeometry, textureMaterial);
+                    characterMesh = polygonMesh; // Store reference for physics
                     scene.add(polygonMesh);
-
-                    // Debug logging of UV mapping details
-                    console.log('UV Mapping Details:', {
-                        xOffset, 
-                        yOffset, 
-                        xScale, 
-                        yScale,
-                        originalWidth,
-                        originalHeight,
-                        outlineBounds
-                    });
 
                     // Setup toggle event listeners
                     showTextureToggle.addEventListener('change', (e) => {
@@ -1074,6 +375,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                         }
                     });
 
+                    // Create skeleton for physics interactions
+                    createSkeletonFromOutline();
+                    setupCursorInteraction();
+
                 } catch (error) {
                     console.error('Texture processing error:', error);
                 }
@@ -1085,7 +390,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         );
 
         // Camera and controls setup
-        camera.position.z = 10;  
+        camera.position.z = 20; // Increased initial zoom
         camera.lookAt(scene.position);
 
         const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -1113,11 +418,28 @@ document.addEventListener('DOMContentLoaded', async () => {
         function animate() {
             requestAnimationFrame(animate);
             controls.update();
+            
+            // Update physics if active
+            if (isPhysicsActive && physicsWorld) {
+                physicsWorld.step(1/60);
+                
+                // Update positions of physics objects
+                physicsObjects.forEach(obj => {
+                    if (obj.body && obj.mesh) {
+                        obj.mesh.position.copy(obj.body.position);
+                        obj.mesh.quaternion.copy(obj.body.quaternion);
+                        
+                        // Check for collisions with character parts
+                        checkCollisionsWithCharacter(obj);
+                    }
+                });
+            }
+            
             renderer.render(scene, camera);
         }
         animate();
 
-        let skeletonGroup, bones = [], meshes = [];
+        let skeletonGroup, bones = [];
         let originalPositions = [];
 
         function createSkeletonFromOutline() {
@@ -1141,7 +463,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const sortedPoints = allPoints.sort((a, b) => b.distanceFromCenter - a.distanceFromCenter);
 
             // Array to store selected bones
-            const bones = [];
+            const bonesData = [];
             const usedAngles = new Set();
 
             // Helper function to check if an angle is too close to existing bones
@@ -1154,17 +476,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 );
             }
 
-            // Process points in order of distance from center
-            for (const point of sortedPoints) {
-                if (bones.length >= 12) break; // Maximum 12 bones
+            // Find largest protrusion first
+            if (sortedPoints.length > 0) {
+                const largestProtrusion = sortedPoints[0];
+                bonesData.push({ point: largestProtrusion, type: 'primary' });
+                usedAngles.add(largestProtrusion.angle);
+            }
+
+            // Process remaining points in order of distance from center
+            for (let i = 1; i < sortedPoints.length; i++) {
+                const point = sortedPoints[i];
+                if (bonesData.length >= 12) break; // Maximum 12 bones
 
                 if (!isAngleTooClose(point.angle)) {
                     // Determine bone type based on angle and position
                     let type = 'additional';
-                    if (bones.length === 0) {
-                        // First bone (largest protrusion) gets special treatment
-                        type = 'primary';
-                    } else if (point.angle > -Math.PI/6 && point.angle < Math.PI/6) {
+                    if (point.angle > -Math.PI/6 && point.angle < Math.PI/6) {
                         type = 'head';
                     } else if (point.angle > -Math.PI/2 && point.angle < -Math.PI/6) {
                         type = 'leftArm';
@@ -1176,7 +503,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         type = 'rightLeg';
                     }
 
-                    bones.push({ point, type });
+                    bonesData.push({ point, type });
                     usedAngles.add(point.angle);
                 }
             }
@@ -1186,7 +513,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             scene.add(skeletonGroup);
 
             // Create bones with materials based on type
-            bones.forEach(({ point, type }) => {
+            bonesData.forEach(({ point, type }) => {
                 const boneMaterial = new THREE.LineBasicMaterial({ 
                     color: getBoneColor(type),
                     linewidth: 5 
@@ -1196,21 +523,52 @@ document.addEventListener('DOMContentLoaded', async () => {
                     new THREE.Vector3(0, 0, 0),
                     new THREE.Vector3(
                         -((point.x - centerPoint.x) / (width / 10)),
-                        (point.y - centerPoint.y) / (height / 10),
+                        (point.y - centerPoint.y) / (height / 10)),
                         0
-                    )
                 ]);
 
                 const bone = new THREE.Line(boneGeometry, boneMaterial);
                 bone.userData.type = type;
                 bone.userData.originalPosition = boneGeometry.attributes.position.array.slice();
+                bones.push(bone);
+                characterBones.push({
+                    bone: bone,
+                    type: type,
+                    colliders: []
+                });
                 skeletonGroup.add(bone);
             });
 
+            // Create collision bodies for bones
+            characterBones.forEach(characterBone => {
+                const bone = characterBone.bone;
+                const positions = bone.geometry.attributes.position.array;
+                
+                // Create a collision sphere at the bone end
+                const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
+                
+                // Visualize the collider (only for debugging)
+                const colliderGeometry = new THREE.SphereGeometry(0.5, 16, 16);
+                const colliderMaterial = new THREE.MeshBasicMaterial({ 
+                    color: 0xff0000,
+                    transparent: true,
+                    opacity: 0.3,
+                    wireframe: true
+                });
+                const colliderMesh = new THREE.Mesh(colliderGeometry, colliderMaterial);
+                colliderMesh.position.copy(endPoint);
+                characterBone.colliders.push(colliderMesh);
+                scene.add(colliderMesh);
+            });
+
             // Show/hide bones toggle
-            const showBonesToggle = document.getElementById('showBonesToggle');
             showBonesToggle.addEventListener('change', (e) => {
                 skeletonGroup.visible = e.target.checked;
+                characterBones.forEach(bone => {
+                    bone.colliders.forEach(collider => {
+                        collider.visible = e.target.checked;
+                    });
+                });
             });
         }
 
@@ -1234,13 +592,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             const originalPositions = new Map(); // Store original vertex positions
 
             // Store initial mesh state
-            if (polygonMesh) {
-                const positions = polygonMesh.geometry.attributes.position.array;
+            if (characterMesh) {
+                const positions = characterMesh.geometry.attributes.position.array;
                 originalPositions.set('mesh', Array.from(positions));
             }
 
             // Store initial bone positions
-            skeletonGroup.children.forEach(bone => {
+            bones.forEach(bone => {
                 originalPositions.set(bone.uuid, {
                     start: new THREE.Vector2(
                         bone.geometry.attributes.position.array[0],
@@ -1254,7 +612,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
 
             renderer.domElement.addEventListener('mousemove', (event) => {
-                if (!skeletonGroup || !polygonMesh) return;
+                if (!skeletonGroup || !characterMesh) return;
 
                 const rect = renderer.domElement.getBoundingClientRect();
                 mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1267,7 +625,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     raycaster.ray.direction.y
                 ).normalize();
 
-                skeletonGroup.children.forEach(bone => {
+                bones.forEach(bone => {
                     const originalPosition = originalPositions.get(bone.uuid);
                     const boneDirection = new THREE.Vector2(
                         originalPosition.end.x - originalPosition.start.x,
@@ -1298,7 +656,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Reset all on mouse leave
             renderer.domElement.addEventListener('mouseleave', () => {
                 activeBones.forEach((_, boneId) => {
-                    const bone = skeletonGroup.children.find(b => b.uuid === boneId);
+                    const bone = bones.find(b => b.uuid === boneId);
                     if (bone) {
                         resetBoneAndMesh(bone);
                     }
@@ -1307,6 +665,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
 
             function deformBoneAndMesh(bone, mouseDirection, animate = false) {
+                // Only execute if the element is not already being animated
+                if (bone.userData.isAnimating) return;
+                
                 const originalPosition = originalPositions.get(bone.uuid);
                 const deformAmount = 1.6; // Increased deformation (0.8 * 2)
 
@@ -1332,7 +693,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
 
                 // Deform mesh vertices near bone with increased influence
-                const meshPositions = polygonMesh.geometry.attributes.position.array;
+                const meshPositions = characterMesh.geometry.attributes.position.array;
                 const originalMeshPositions = originalPositions.get('mesh');
                 const boneOrigin = new THREE.Vector2(originalPosition.start.x, originalPosition.start.y);
                 const boneEnd = new THREE.Vector2(originalPosition.end.x, originalPosition.end.y);
@@ -1355,7 +716,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                                 duration: 0.3,
                                 ease: "power2.out",
                                 onUpdate: () => {
-                                    polygonMesh.geometry.attributes.position.needsUpdate = true;
+                                    characterMesh.geometry.attributes.position.needsUpdate = true;
                                 }
                             });
                         } else {
@@ -1364,49 +725,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                         }
                     }
                 }
-                polygonMesh.geometry.attributes.position.needsUpdate = true;
+                characterMesh.geometry.attributes.position.needsUpdate = true;
+                
+                // Update colliders position
+                updateBoneColliders(bone);
             }
 
             function resetBoneAndMesh(bone) {
-                const originalPosition = originalPositions.get(bone.uuid);
-                
-                // Reset bone with enhanced bounce effect
-                gsap.to(bone.geometry.attributes.position.array, {
-                    3: originalPosition.end.x,
-                    4: originalPosition.end.y,
-                    duration: 1.2,
-                    ease: "elastic.out(1, 0.3)", // Enhanced bounce effect
-                    onUpdate: () => {
-                        bone.geometry.attributes.position.needsUpdate = true;
-                    }
-                });
-
-                // Reset affected mesh vertices with enhanced bounce
-                const meshPositions = polygonMesh.geometry.attributes.position.array;
-                const originalMeshPositions = originalPositions.get('mesh');
-                const boneOrigin = new THREE.Vector2(originalPosition.start.x, originalPosition.start.y);
-                const boneEnd = new THREE.Vector2(originalPosition.end.x, originalPosition.end.y);
-                const influenceRadius = 2.0;
-
-                for (let i = 0; i < meshPositions.length; i += 3) {
-                    const vertexVector = new THREE.Vector2(
-                        meshPositions[i],
-                        meshPositions[i + 1]
-                    );
-
-                    const distance = distanceToLine(vertexVector, boneOrigin, boneEnd);
-                    
-                    if (distance < influenceRadius) {
-                        gsap.to(meshPositions, {
-                            [i]: originalMeshPositions[i],
-                            [i + 1]: originalMeshPositions[i + 1],
-                            duration: 1.2,
-                            ease: "elastic.out(1, 0.3)", // Enhanced bounce effect
-                            onUpdate: () => {
-                                polygonMesh.geometry.attributes.position.needsUpdate = true;
-                            }
-                        });
-                    }
+                // Don't reset if element should stay in the deformed position
+                bone.userData.isAnimating = false;
+            }
+            
+            function updateBoneColliders(bone) {
+                // Find the bone in characterBones
+                const characterBone = characterBones.find(cb => cb.bone.uuid === bone.uuid);
+                if (characterBone && characterBone.colliders.length > 0) {
+                    const positions = bone.geometry.attributes.position.array;
+                    const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
+                    characterBone.colliders.forEach(collider => {
+                        collider.position.copy(endPoint);
+                    });
                 }
             }
 
@@ -1424,25 +762,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        loader.load(
-            originalImage.src, 
-            (texture) => {
-                // ...existing texture processing code...
-
-                // After creating the polygon mesh
-                if (polygonMesh) {
-                    createSkeletonFromOutline();
-                    setupCursorInteraction();
-                }
-            }
-        );
-
         // Add axes helper
         const axesHelper = new THREE.AxesHelper(5);
         scene.add(axesHelper);
 
         // Show/hide axes toggle
-        const showAxesToggle = document.getElementById('showAxesToggle');
         showAxesToggle.addEventListener('change', (e) => {
             axesHelper.visible = e.target.checked;
             // Hide/show axis labels too
@@ -1480,217 +804,778 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function simplifyOutline(imageSrc) {
-        const img = new Image();
-        img.src = imageSrc;
-        img.crossOrigin = "Anonymous";
-        img.onload = function () {
-            const canvas = document.createElement("canvas");
-            const ctx = canvas.getContext("2d");
+        // ...existing simplifyOutline function...
+    }
 
-            canvas.width = img.width;
-            canvas.height = img.height;
-            ctx.drawImage(img, 0, 0);
-
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const pixels = imageData.data;
-            const outlinePoints = [];
-
-            // Enhanced outline detection
-            function detectOutline() {
-                const visited = new Set();
-                const boundaryPoints = [];
-
-                // Systematic scanning with more aggressive boundary detection
-                for (let y = 0; y < canvas.height; y++) {
-                    for (let x = 0; x < canvas.width; x++) {
-                        const index = (y * canvas.width + x) * 4 + 3;
-                        const key = `${x},${y}`;
-
-                        if (!visited.has(key) && pixels[index] > 10) {
-                            // Check more extensively around the point
-                            if (isBoundaryPoint(pixels, x, y, canvas.width, canvas.height)) {
-                                boundaryPoints.push({ x, y });
-                                visited.add(key);
-                            }
-                        }
-                    }
-                }
-
-                return boundaryPoints;
-            }
-
-            // More comprehensive boundary point detection
-            function isBoundaryPoint(pixels, x, y, width, height) {
-                const checkPoints = [
-                    { dx: -1, dy: 0 }, { dx: 1, dy: 0 },
-                    { dx: 0, dy: -1 }, { dx: 0, dy: 1 },
-                    { dx: -1, dy: -1 }, { dx: 1, dy: -1 },
-                    { dx: -1, dy: 1 }, { dx: 1, dy: 1 }
-                ];
-
-                // Count transparent/low-alpha neighbors
-                const transparentNeighbors = checkPoints.filter(point => {
-                    const nx = x + point.dx;
-                    const ny = y + point.dy;
-
-                    // Boundary check
-                    if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
-                        return true;
-                    }
-
-                    const neighborIndex = (ny * width + nx) * 4 + 3;
-                    return pixels[neighborIndex] < 10;
-                }).length;
-
-                // More generous boundary condition
-                return transparentNeighbors >= 3;
-            }
-
-            // Trace outline with more comprehensive path following
-            function traceOutlinePath(points) {
-                if (points.length <= 2) return points;
-
-                const tracedPath = [points[0]];
-                let currentPoint = points[0];
-
-                // Directional tracing preferences
-                const directions = [
-                    { dx: 0, dy: -1 }, { dx: 1, dy: -1 },
-                    { dx: 1, dy: 0 }, { dx: 1, dy: 1 },
-                    { dx: 0, dy: 1 }, { dx: -1, dy: 1 },
-                    { dx: -1, dy: 0 }, { dx: -1, dy: -1 }
-                ];
-
-                const visited = new Set([`${currentPoint.x},${currentPoint.y}`]);
-                const maxIterations = Math.min(points.length * 10, canvas.width * canvas.height);
-
-                for (let iteration = 0; iteration < maxIterations; iteration++) {
-                    let bestNextPoint = null;
-                    let minDistance = Infinity;
-
-                    // Find the nearest unvisited point in preferred directions
-                    for (const point of points) {
-                        const key = `${point.x},${point.y}`;
-                        if (!visited.has(key)) {
-                            const distance = Math.sqrt(
-                                Math.pow(point.x - currentPoint.x, 2) + 
-                                Math.pow(point.y - currentPoint.y, 2)
-                            );
-
-                            // Prefer points in similar directional flow
-                            const directionMatch = directions.some(dir => 
-                                Math.abs(point.x - currentPoint.x) === Math.abs(dir.dx) &&
-                                Math.abs(point.y - currentPoint.y) === Math.abs(dir.dy)
-                            );
-
-                            if (distance < minDistance && (directionMatch || distance < 50)) {
-                                bestNextPoint = point;
-                                minDistance = distance;
-                            }
-                        }
-                    }
-
-                    if (bestNextPoint) {
-                        tracedPath.push(bestNextPoint);
-                        visited.add(`${bestNextPoint.x},${bestNextPoint.y}`);
-                        currentPoint = bestNextPoint;
-                    } else {
-                        break;
-                    }
-                }
-
-                return tracedPath;
-            }
-
-            // Ramer-Douglas-Peucker algorithm for point reduction
-            function simplifyPath(points, tolerance) {
-                if (points.length <= 2) return points;
-
-                // Find the point with the maximum distance from the line between the first and last points
-                let maxDistance = 0;
-                let maxIndex = 0;
-                const start = points[0];
-                const end = points[points.length - 1];
-
-                for (let i = 1; i < points.length - 1; i++) {
-                    const distance = perpendicularDistance(points[i], start, end);
-                    if (distance > maxDistance) {
-                        maxDistance = distance;
-                        maxIndex = i;
-                    }
-                }
-
-                // If the maximum distance is greater than the tolerance, recursively simplify
-                if (maxDistance > tolerance) {
-                    const leftSubPath = simplifyPath(points.slice(0, maxIndex + 1), tolerance);
-                    const rightSubPath = simplifyPath(points.slice(maxIndex), tolerance);
-
-                    // Combine the results, removing the duplicate point at the junction
-                    return [...leftSubPath.slice(0, -1), ...rightSubPath];
-                }
-
-                // If no point is far enough from the line, return just the start and end points
-                return [start, end];
-            }
-
-            // Calculate perpendicular distance from a point to a line
-            function perpendicularDistance(point, lineStart, lineEnd) {
-                const A = point.x - lineStart.x;
-                const B = point.y - lineStart.y;
-                const C = lineEnd.x - lineStart.x;
-                const D = lineEnd.y - lineStart.y;
-
-                const dot = A * C + B * D;
-                const lenSq = C * C + D * D;
-                let param = -1;
-                if (lenSq !== 0) {
-                    param = dot / lenSq;
-                }
-
-                let xx, yy;
-
-                if (param < 0) {
-                    xx = lineStart.x;
-                    yy = lineStart.y;
-                } else if (param > 1) {
-                    xx = lineEnd.x;
-                    yy = lineEnd.y;
-                } else {
-                    xx = lineStart.x + param * C;
-                    yy = lineStart.y + param * D;
-                }
-
-                const dx = point.x - xx;
-                const dy = point.y - yy;
-                return Math.sqrt(dx * dx + dy * dy);
-            }
-
-            // Main outline detection
-            const boundaryPoints = detectOutline();
-            const tracedPath = traceOutlinePath(boundaryPoints);
-            const simplifiedPoints = simplifyPath(tracedPath, 10);  // Increased tolerance
-
-            // Clear previous canvas and draw simplified outline
-            inputCanvas.width = canvas.width;
-            inputCanvas.height = canvas.height;
-            const inputCtx = inputCanvas.getContext('2d');
-            inputCtx.drawImage(img, 0, 0);
-
-            // Draw simplified outline
-            inputCtx.beginPath();
-            inputCtx.moveTo(simplifiedPoints[0].x, simplifiedPoints[0].y);
-            for (let i = 1; i < simplifiedPoints.length; i++) {
-                inputCtx.lineTo(simplifiedPoints[i].x, simplifiedPoints[i].y);
-            }
-            inputCtx.closePath();
-            inputCtx.strokeStyle = 'red';
-            inputCtx.lineWidth = 2;
-            inputCtx.stroke();
-
-            // Fill the simplified outline, preserving transparent areas
-            inputCtx.fillStyle = 'rgba(255, 0, 0, 0.2)';
-            inputCtx.fill('evenodd');
+    // Initialize Physics World
+    function initPhysicsWorld() {
+        // Create a physics world
+        physicsWorld = new CANNON.World();
+        physicsWorld.gravity.set(0, -gravitySlider.value, 0); // Y-down gravity
+        physicsWorld.broadphase = new CANNON.NaiveBroadphase();
+        
+        // Create a ground plane
+        const groundShape = new CANNON.Plane();
+        const groundBody = new CANNON.Body({ 
+            mass: 0, // static
+            material: new CANNON.Material({
+                friction: 0.3,
+                restitution: parseFloat(bounceSlider.value) // Bounce from slider
+            })
+        });
+        groundBody.addShape(groundShape);
+        groundBody.quaternion.setFromAxisAngle(
+            new CANNON.Vec3(1, 0, 0), // X-axis
+            -Math.PI / 2 // Rotate 90 degrees
+        );
+        groundBody.position.set(0, -5, 0); // Position below character
+        physicsWorld.addBody(groundBody);
+        
+        // Create a corresponding visual ground plane
+        const groundGeometry = new THREE.PlaneGeometry(30, 30);
+        const groundMaterial = new THREE.MeshBasicMaterial({ 
+            color: 0xcccccc,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.5
+        });
+        const groundMesh = new THREE.Mesh(groundGeometry, groundMaterial);
+        groundMesh.rotation.x = Math.PI / 2;
+        groundMesh.position.copy(groundBody.position);
+        currentScene.add(groundMesh);
+        
+        // Create walls to keep objects visible
+        createWall(-15, 0, 0, Math.PI/2, 0, 0); // Left wall
+        createWall(15, 0, 0, Math.PI/2, 0, 0);  // Right wall
+        createWall(0, 0, -10, 0, 0, 0);         // Back wall
+        createWall(0, 0, 10, Math.PI, 0, 0);    // Front wall
+    }
+    
+    function createWall(x, y, z, rotX, rotY, rotZ) {
+        // Physics body
+        const wallShape = new CANNON.Plane();
+        const wallBody = new CANNON.Body({ 
+            mass: 0, 
+            material: new CANNON.Material({
+                friction: 0.1,
+                restitution: 0.5
+            })
+        });
+        wallBody.addShape(wallShape);
+        
+        // Set rotation
+        const quaternion = new CANNON.Quaternion();
+        quaternion.setFromEuler(rotX, rotY, rotZ);
+        wallBody.quaternion.copy(quaternion);
+        
+        wallBody.position.set(x, y, z);
+        physicsWorld.addBody(wallBody);
+        
+        // Visual representation (semi-transparent)
+        const wallGeometry = new THREE.PlaneGeometry(30, 10);
+        const wallMaterial = new THREE.MeshBasicMaterial({ 
+            color: 0xaaaaaa,
+            transparent: true,
+            opacity: 0.2,
+            side: THREE.DoubleSide
+        });
+        const wallMesh = new THREE.Mesh(wallGeometry, wallMaterial);
+        
+        // Match physics rotation
+        wallMesh.rotation.set(rotX, rotY, rotZ);
+        wallMesh.position.set(x, y, z);
+        currentScene.add(wallMesh);
+    }
+    
+    // Add a physics ball object
+    function addPhysicsBall() {
+        if (!currentScene || !physicsWorld) return;
+        
+        // Random position above the scene
+        const x = (Math.random() - 0.5) * 10;
+        const y = 10 + Math.random() * 5;
+        const z = (Math.random() - 0.5) * 5;
+        
+        // Random size and color
+        const radius = 0.5 + Math.random() * 0.5;
+        const color = new THREE.Color(Math.random(), Math.random(), Math.random());
+        
+        // Create physics body
+        const shape = new CANNON.Sphere(radius);
+        const body = new CANNON.Body({
+            mass: 1,
+            position: new CANNON.Vec3(x, y, z),
+            shape: shape,
+            material: new CANNON.Material({
+                friction: 0.3,
+                restitution: parseFloat(bounceSlider.value) // Varied bounciness
+            })
+        });
+        
+        // Add velocity for more dynamic behavior
+        body.velocity.set(
+            (Math.random() - 0.5) * 5,
+            -2 - Math.random() * 3,
+            (Math.random() - 0.5) * 5
+        );
+        
+        physicsWorld.addBody(body);
+        
+        // Create visual representation
+        const geometry = new THREE.SphereGeometry(radius, 16, 16);
+        const material = new THREE.MeshBasicMaterial({ color: color });
+        const mesh = new THREE.Mesh(geometry, material);
+        
+        currentScene.add(mesh);
+        
+        // Store the object
+        const physicsBall = {
+            body: body,
+            mesh: mesh,
+            type: 'ball',
+            lastCollisionTime: 0
         };
+        
+        physicsObjects.push(physicsBall);
+        
+        return physicsBall;
+    }
+    
+    // Add a physics cube object
+    function addPhysicsCube() {
+        if (!currentScene || !physicsWorld) return;
+        
+        // Random position above the scene
+        const x = (Math.random() - 0.5) * 10;
+        const y = 10 + Math.random() * 5;
+        const z = (Math.random() - 0.5) * 5;
+        
+        // Random size and color
+        const size = 0.7 + Math.random() * 0.7;
+        const color = new THREE.Color(Math.random(), Math.random(), Math.random());
+        
+        // Create physics body
+        const shape = new CANNON.Box(new CANNON.Vec3(size/2, size/2, size/2));
+        const body = new CANNON.Body({
+            mass: 1.5, // A bit heavier than balls
+            position: new CANNON.Vec3(x, y, z),
+            shape: shape,
+            material: new CANNON.Material({
+                friction: 0.5,
+                restitution: 0.3 + Math.random() * 0.4 // Less bouncy than balls
+            })
+        });
+        
+        // Add velocity and initial rotation
+        body.velocity.set(
+            (Math.random() - 0.5) * 5,
+            -1 - Math.random() * 2,
+            (Math.random() - 0.5) * 5
+        );
+        
+        body.angularVelocity.set(
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2
+        );
+        
+        physicsWorld.addBody(body);
+        
+        // Create visual representation
+        const geometry = new THREE.BoxGeometry(size, size, size);
+        const material = new THREE.MeshBasicMaterial({ color: color });
+        const mesh = new THREE.Mesh(geometry, material);
+        
+        currentScene.add(mesh);
+        
+        // Store the object
+        const physicsCube = {
+            body: body,
+            mesh: mesh,
+            type: 'cube',
+            lastCollisionTime: 0
+        };
+        
+        physicsObjects.push(physicsCube);
+        
+        return physicsCube;
+    }
+    
+    // Reset all physics objects
+    function resetPhysicsObjects() {
+        if (!currentScene || !physicsWorld) return;
+        
+        // Remove all objects from the scene and physics world
+        physicsObjects.forEach(obj => {
+            if (obj.mesh) currentScene.remove(obj.mesh);
+            if (obj.body) physicsWorld.removeBody(obj.body);
+        });
+        
+        physicsObjects = [];
+    }
+    
+    // Check collisions between physics objects and character parts
+    function checkCollisionsWithCharacter(physicsObj) {
+        if (!characterBones.length || !characterMesh) return;
+        
+        // Only check periodically to avoid too many animations
+        const now = Date.now();
+        if (now - physicsObj.lastCollisionTime < 500) return; // 500ms cooldown
+        
+        const objPosition = new THREE.Vector3(
+            physicsObj.body.position.x,
+            physicsObj.body.position.y,
+            physicsObj.body.position.z
+        );
+        
+        // Get bounding radius of physics object
+        let objRadius = 0.5; // Default
+        if (physicsObj.type === 'ball') {
+            objRadius = physicsObj.body.shapes[0].radius;
+        } else if (physicsObj.type === 'cube') {
+            // For a cube, use half the diagonal as a rough estimate
+            const halfExtents = physicsObj.body.shapes[0].halfExtents;
+            objRadius = Math.sqrt(
+                halfExtents.x * halfExtents.x + 
+                halfExtents.y * halfExtents.y + 
+                halfExtents.z * halfExtents.z
+            );
+        }
+        
+        // Check collision with each character bone
+        for (const characterBone of characterBones) {
+            for (const collider of characterBone.colliders) {
+                const distance = objPosition.distanceTo(collider.position);
+                
+                // Simple sphere-sphere collision check
+                if (distance < (objRadius + 0.5)) { // 0.5 is collider radius
+                    physicsObj.lastCollisionTime = now;
+                    
+                    // Create collision response
+                    animateCollision(characterBone, physicsObj);
+                    break; // Only handle one collision at a time
+                }
+            }
+        }
+    }
+    
+    // Animate character part when collision occurs
+    function animateCollision(characterBone, physicsObj) {
+        const bone = characterBone.bone;
+        const boneType = characterBone.type;
+        
+        // Don't animate if already animating
+        if (bone.userData.isAnimating) return;
+        bone.userData.isAnimating = true;
+        
+        // Get impact direction from physics object velocity
+        const impactDirection = new THREE.Vector3(
+            physicsObj.body.velocity.x,
+            physicsObj.body.velocity.y,
+            physicsObj.body.velocity.z
+        ).normalize();
+        
+        // Get bone direction for better impact response
+        const bonePositions = bone.geometry.attributes.position.array;
+        const boneDirection = new THREE.Vector3(
+            bonePositions[3] - bonePositions[0],
+            bonePositions[4] - bonePositions[1],
+            bonePositions[5] - bonePositions[2]
+        ).normalize();
+        
+        // Calculate impact force based on object velocity
+        const impactForce = new THREE.Vector3(
+            physicsObj.body.velocity.x,
+            physicsObj.body.velocity.y,
+            physicsObj.body.velocity.z
+        ).length() * 0.1;
+        
+        // Apply different animations based on selected preset
+        switch (animationPreset) {
+            case 'bounce':
+                animateBounce(bone, impactDirection, impactForce);
+                break;
+            case 'wobble':
+                animateWobble(bone, impactDirection, impactForce);
+                break;
+            case 'squash':
+                animateSquash(bone, impactDirection, impactForce);
+                break;
+            case 'jiggle':
+                animateJiggle(bone, impactDirection, impactForce);
+                break;
+            default:
+                animateBounce(bone, impactDirection, impactForce);
+        }
+        
+        // Add visual and sound effects
+        if (particlesToggle.checked) {
+            createCollisionParticles(characterBone.colliders[0].position);
+        }
+        
+        if (soundToggle.checked) {
+            playCollisionSound(boneType);
+        }
+        
+        // Flash the mesh
+        if (characterMesh) {
+            const originalColor = characterMesh.material.color || new THREE.Color(1, 1, 1);
+            
+            characterMesh.material.emissive = new THREE.Color(0.3, 0.3, 0.3);
+            
+            gsap.delayedCall(0.3, () => {
+                characterMesh.material.emissive = new THREE.Color(0, 0, 0);
+            });
+        }
+    }
+    
+    // Collision animation: Bounce
+    function animateBounce(bone, impactDirection, impactForce) {
+        const positions = bone.geometry.attributes.position.array;
+        const originalPositions = Array.from(positions);
+        
+        // Calculate new end position with impact
+        const newEndPos = {
+            x: positions[3] + impactDirection.x * impactForce,
+            y: positions[4] + impactDirection.y * impactForce,
+            z: positions[5] + impactDirection.z * impactForce
+        };
+        
+        // Animate to impact position quickly
+        gsap.to(positions, {
+            3: newEndPos.x,
+            4: newEndPos.y,
+            5: newEndPos.z,
+            duration: 0.2,
+            ease: "power2.out",
+            onUpdate: () => {
+                bone.geometry.attributes.position.needsUpdate = true;
+                updateMeshVertices(bone);
+            },
+            onComplete: () => {
+                // Then bounce back with elastic effect
+                gsap.to(positions, {
+                    3: originalPositions[3],
+                    4: originalPositions[4],
+                    5: originalPositions[5],
+                    duration: 1.0,
+                    ease: "elastic.out(1, 0.3)",
+                    onUpdate: () => {
+                        bone.geometry.attributes.position.needsUpdate = true;
+                        updateMeshVertices(bone);
+                    },
+                    onComplete: () => {
+                        bone.userData.isAnimating = false;
+                    }
+                });
+            }
+        });
+    }
+    
+    // Collision animation: Wobble
+    function animateWobble(bone, impactDirection, impactForce) {
+        const positions = bone.geometry.attributes.position.array;
+        const originalPositions = Array.from(positions);
+        
+        // Series of oscillating motions
+        const timeline = gsap.timeline({
+            onComplete: () => {
+                bone.userData.isAnimating = false;
+            }
+        });
+        
+        const wobbleAmount = impactForce * 0.7;
+        
+        for (let i = 0; i < 4; i++) {
+            const direction = i % 2 === 0 ? 1 : -1;
+            const decay = 1 - (i * 0.2);
+            
+            timeline.to(positions, {
+                3: originalPositions[3] + (impactDirection.x * wobbleAmount * direction * decay),
+                4: originalPositions[4] + (impactDirection.y * wobbleAmount * direction * decay),
+                5: originalPositions[5] + (impactDirection.z * wobbleAmount * direction * decay),
+                duration: 0.15,
+                ease: "sine.inOut",
+                onUpdate: () => {
+                    bone.geometry.attributes.position.needsUpdate = true;
+                    updateMeshVertices(bone);
+                }
+            });
+        }
+        
+        // Return to original position
+        timeline.to(positions, {
+            3: originalPositions[3],
+            4: originalPositions[4],
+            5: originalPositions[5],
+            duration: 0.2,
+            ease: "power1.inOut",
+            onUpdate: () => {
+                bone.geometry.attributes.position.needsUpdate = true;
+                updateMeshVertices(bone);
+            }
+        });
+    }
+    
+    // Collision animation: Squash
+    function animateSquash(bone, impactDirection, impactForce) {
+        const positions = bone.geometry.attributes.position.array;
+        const originalPositions = Array.from(positions);
+        
+        // Calculate bone vector
+        const boneVector = {
+            x: positions[3] - positions[0],
+            y: positions[4] - positions[1],
+            z: positions[5] - positions[2]
+        };
+        
+        // Calculate perpendicular vector (for squash direction)
+        const perpVector = {
+            x: -boneVector.y,
+            y: boneVector.x,
+            z: boneVector.z
+        };
+        
+        // Normalize perp vector
+        const length = Math.sqrt(perpVector.x * perpVector.x + perpVector.y * perpVector.y + perpVector.z * perpVector.z);
+        perpVector.x /= length;
+        perpVector.y /= length;
+        perpVector.z /= length;
+        
+        // First squash (flatten)
+        gsap.to(positions, {
+            3: positions[0] + boneVector.x * 0.7, // Shorten
+            4: positions[1] + boneVector.y * 0.7,
+            5: positions[2] + boneVector.z * 0.7,
+            duration: 0.2,
+            ease: "power2.out",
+            onUpdate: () => {
+                bone.geometry.attributes.position.needsUpdate = true;
+                updateMeshVertices(bone);
+            },
+            onComplete: () => {
+                // Then stretch perpendicular
+                gsap.to(positions, {
+                    3: positions[0] + boneVector.x * 0.7 + perpVector.x * impactForce,
+                    4: positions[1] + boneVector.y * 0.7 + perpVector.y * impactForce,
+                    5: positions[2] + boneVector.z * 0.7 + perpVector.z * impactForce,
+                    duration: 0.2,
+                    ease: "power1.out",
+                    onUpdate: () => {
+                        bone.geometry.attributes.position.needsUpdate = true;
+                        updateMeshVertices(bone);
+                    },
+                    onComplete: () => {
+                        // Return to original
+                        gsap.to(positions, {
+                            3: originalPositions[3],
+                            4: originalPositions[4],
+                            5: originalPositions[5],
+                            duration: 0.6,
+                            ease: "elastic.out(1, 0.3)",
+                            onUpdate: () => {
+                                bone.geometry.attributes.position.needsUpdate = true;
+                                updateMeshVertices(bone);
+                            },
+                            onComplete: () => {
+                                bone.userData.isAnimating = false;
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+    
+    // Collision animation: Jiggle
+    function animateJiggle(bone, impactDirection, impactForce) {
+        const positions = bone.geometry.attributes.position.array;
+        const originalPositions = Array.from(positions);
+        
+        // Create random jiggle positions around the impact point
+        const timeline = gsap.timeline({
+            onComplete: () => {
+                bone.userData.isAnimating = false;
+            }
+        });
+        
+        // Initial impact
+        timeline.to(positions, {
+            3: positions[3] + impactDirection.x * impactForce,
+            4: positions[4] + impactDirection.y * impactForce,
+            5: positions[5] + impactDirection.z * impactForce,
+            duration: 0.15,
+            ease: "power2.out",
+            onUpdate: () => {
+                bone.geometry.attributes.position.needsUpdate = true;
+                updateMeshVertices(bone);
+            }
+        });
+        
+        // Random jiggle motion
+        for (let i = 0; i < 5; i++) {
+            const jiggleAmount = impactForce * 0.5 * (1 - i * 0.15);
+            
+            timeline.to(positions, {
+                3: originalPositions[3] + (Math.random() - 0.5) * jiggleAmount,
+                4: originalPositions[4] + (Math.random() - 0.5) * jiggleAmount,
+                5: originalPositions[5] + (Math.random() - 0.5) * jiggleAmount,
+                duration: 0.1,
+                ease: "none",
+                onUpdate: () => {
+                    bone.geometry.attributes.position.needsUpdate = true;
+                    updateMeshVertices(bone);
+                }
+            });
+        }
+        
+        // Return to original position
+        timeline.to(positions, {
+            3: originalPositions[3],
+            4: originalPositions[4],
+            5: originalPositions[5],
+            duration: 0.3,
+            ease: "power1.inOut",
+            onUpdate: () => {
+                bone.geometry.attributes.position.needsUpdate = true;
+                updateMeshVertices(bone);
+            }
+        });
+    }
+    
+    // Create particle effect at collision point
+    function createCollisionParticles(position) {
+        if (!currentScene) return;
+        
+        const particleCount = 8 + Math.floor(Math.random() * 8);
+        
+        for (let i = 0; i < particleCount; i++) {
+            // Create a small particle sprite
+            const geometry = new THREE.SphereGeometry(0.1, 8, 8);
+            const material = new THREE.MeshBasicMaterial({
+                color: Math.random() > 0.5 ? 0xffff00 : 0xff8800,
+                transparent: true,
+                opacity: 0.8
+            });
+            
+            const particle = new THREE.Mesh(geometry, material);
+            particle.position.copy(position);
+            
+            currentScene.add(particle);
+            
+            // Random direction with slight upward bias
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 0.05 + Math.random() * 0.1;
+            const velocityX = Math.cos(angle) * speed;
+            const velocityY = Math.sin(angle) * speed + 0.05;
+            const velocityZ = (Math.random() - 0.5) * speed;
+            
+            // Animate particle
+            gsap.to(particle.position, {
+                x: particle.position.x + velocityX * 10,
+                y: particle.position.y + velocityY * 10,
+                z: particle.position.z + velocityZ * 10,
+                duration: 0.8 + Math.random() * 0.5,
+                ease: "power1.out"
+            });
+            
+            gsap.to(particle.material, {
+                opacity: 0,
+                duration: 0.8 + Math.random() * 0.5,
+                onComplete: () => {
+                    currentScene.remove(particle);
+                    particle.geometry.dispose();
+                    particle.material.dispose();
+                }
+            });
+        }
+    }
+    
+    // Play appropriate sound effect for collision
+    function playCollisionSound(boneType) {
+        if (!audioContext) {
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                createCollisionSounds();
+            } catch (e) {
+                console.error("Web Audio API not supported:", e);
+                return;
+            }
+        }
+        
+        let sound;
+        
+        // Select sound based on bone type
+        switch (boneType) {
+            case 'head':
+                sound = collisionSounds.head;
+                break;
+            case 'leftArm':
+            case 'rightArm':
+                sound = collisionSounds.arms;
+                break;
+            case 'leftLeg':
+            case 'rightLeg':
+                sound = collisionSounds.legs;
+                break;
+            case 'primary':
+                sound = collisionSounds.primary;
+                break;
+            default:
+                sound = collisionSounds.generic;
+        }
+        
+        if (sound) {
+            // Create oscillator and gain nodes
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            // Configure sound
+            oscillator.type = sound.type;
+            oscillator.frequency.setValueAtTime(sound.frequency, audioContext.currentTime);
+            
+            if (sound.sweep) {
+                oscillator.frequency.exponentialRampToValueAtTime(
+                    sound.sweep.target, 
+                    audioContext.currentTime + sound.sweep.duration
+                );
+            }
+            
+            // Set volume envelope
+            gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+            gainNode.gain.linearRampToValueAtTime(sound.volume, audioContext.currentTime + 0.01);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + sound.duration);
+            
+            // Connect and play
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.start();
+            oscillator.stop(audioContext.currentTime + sound.duration);
+        }
+    }
+    
+    // Create collision sound effects
+    function createCollisionSounds() {
+        collisionSounds = {
+            generic: {
+                type: 'sine',
+                frequency: 300,
+                volume: 0.3,
+                duration: 0.3,
+                sweep: {
+                    target: 150,
+                    duration: 0.3
+                }
+            },
+            head: {
+                type: 'sine',
+                frequency: 400,
+                volume: 0.4,
+                duration: 0.4,
+                sweep: {
+                    target: 200,
+                    duration: 0.4
+                }
+            },
+            arms: {
+                type: 'triangle',
+                frequency: 350,
+                volume: 0.25,
+                duration: 0.25,
+                sweep: {
+                    target: 250,
+                    duration: 0.25
+                }
+            },
+            legs: {
+                type: 'square',
+                frequency: 250,
+                volume: 0.35,
+                duration: 0.35,
+                sweep: {
+                    target: 150,
+                    duration: 0.35
+                }
+            },
+            primary: {
+                type: 'sawtooth',
+                frequency: 220,
+                volume: 0.45,
+                duration: 0.5,
+                sweep: {
+                    target: 110,
+                    duration: 0.5
+                }
+            }
+        };
+    }
+    
+    // Update mesh vertices when a bone is animated
+    function updateMeshVertices(bone) {
+        if (!characterMesh) return;
+        
+        // Get bone data
+        const positions = bone.geometry.attributes.position.array;
+        const boneOrigin = new THREE.Vector2(positions[0], positions[1]);
+        const boneEnd = new THREE.Vector2(positions[3], positions[4]);
+        
+        // Update character mesh to follow bone movement
+        const meshPositions = characterMesh.geometry.attributes.position.array;
+        const influenceRadius = 2.0;
+        
+        for (let i = 0; i < meshPositions.length; i += 3) {
+            const vertexVector = new THREE.Vector2(
+                meshPositions[i],
+                meshPositions[i + 1]
+            );
+            
+            const distance = distanceToLine(vertexVector, boneOrigin, boneEnd);
+            
+            if (distance < influenceRadius) {
+                const influence = 1 - (distance / influenceRadius);
+                const followRatio = 0.3 * influence;
+                
+                // Move vertex in the direction the bone moved
+                const vertexToBone = new THREE.Vector2(
+                    boneEnd.x - vertexVector.x,
+                    boneEnd.y - vertexVector.y
+                );
+                
+                meshPositions[i] += vertexToBone.x * followRatio;
+                meshPositions[i + 1] += vertexToBone.y * followRatio;
+            }
+        }
+        
+        characterMesh.geometry.attributes.position.needsUpdate = true;
+        
+        // Update colliders position
+        updateBoneColliders(bone);
+    }
+    
+    function updateBoneColliders(bone) {
+        // Find the bone in characterBones
+        const characterBone = characterBones.find(cb => cb.bone.uuid === bone.uuid);
+        if (characterBone && characterBone.colliders.length > 0) {
+            const positions = bone.geometry.attributes.position.array;
+            const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
+            characterBone.colliders.forEach(collider => {
+                collider.position.copy(endPoint);
+            });
+        }
+    }
+    
+    function distanceToLine(point, lineStart, lineEnd) {
+        const lineVector = lineEnd.clone().sub(lineStart);
+        const pointVector = point.clone().sub(lineStart);
+        const lineLengthSq = lineVector.lengthSq();
+        
+        if (lineLengthSq === 0) return pointVector.length();
+        
+        const t = Math.max(0, Math.min(1, pointVector.dot(lineVector) / lineLengthSq));
+        const projection = lineStart.clone().add(lineVector.multiplyScalar(t));
+        
+        return point.distanceTo(projection);
     }
 
     detectBtn.addEventListener('click', detectPoseAndObjects);
@@ -1724,17 +1609,71 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     document.querySelector('.upload-section').appendChild(simplifyOutlineBtn);
-
-    const buttonStyle = document.createElement('style');
-    buttonStyle.textContent = `
-#simplifyOutlineBtn {
-    background-color: #6f42c1;
-    margin-left: 10px;
-}
-
-#simplifyOutlineBtn:hover {
-    background-color: #5a32a3;
-}
-`;
-    document.head.appendChild(buttonStyle);
+    
+    // Physics playground controls
+    startPhysicsBtn.addEventListener('click', () => {
+        if (!isPhysicsActive) {
+            // Start physics simulation
+            isPhysicsActive = true;
+            physicsSettings.classList.add('active');
+            startPhysicsBtn.textContent = 'Stop Physics Playground';
+            
+            initPhysicsWorld();
+            
+            // Add some initial objects
+            for (let i = 0; i < 5; i++) {
+                if (Math.random() > 0.5) {
+                    addPhysicsBall();
+                } else {
+                    addPhysicsCube();
+                }
+            }
+        } else {
+            // Stop physics simulation
+            isPhysicsActive = false;
+            physicsSettings.classList.remove('active');
+            startPhysicsBtn.textContent = 'Start Physics Playground';
+            
+            resetPhysicsObjects();
+        }
+    });
+    
+    // Physics controls
+    gravitySlider.addEventListener('input', () => {
+        if (physicsWorld) {
+            physicsWorld.gravity.set(0, -gravitySlider.value, 0);
+        }
+    });
+    
+    bounceSlider.addEventListener('input', () => {
+        if (physicsWorld) {
+            // Update all object materials with new restitution
+            physicsWorld.bodies.forEach(body => {
+                if (body.material) {
+                    body.material.restitution = parseFloat(bounceSlider.value);
+                }
+            });
+        }
+    });
+    
+    addBallBtn.addEventListener('click', addPhysicsBall);
+    addCubeBtn.addEventListener('click', addPhysicsCube);
+    resetObjectsBtn.addEventListener('click', resetPhysicsObjects);
+    
+    // Animation preset selection
+    animationPresets.forEach(preset => {
+        preset.addEventListener('click', () => {
+            // Remove active class from all
+            animationPresets.forEach(p => p.classList.remove('active'));
+            
+            // Add active class to selected
+            preset.classList.add('active');
+            
+            // Set the animation preset
+            animationPreset = preset.dataset.type;
+        });
+    });
+    
+    // Activate first animation preset by default
+    animationPresets[0].classList.add('active');
 });

@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -7,6 +8,7 @@
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/helpers/AxesHelper.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.11.4/gsap.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/cannon@0.6.2/build/cannon.min.js"></script>
     <script type="importmap">
     {
         "imports": {
@@ -29,6 +31,25 @@
             <button id="detectBtn">Analyze Pose</button>
             <button id="drawOutlineBtn">Draw Outline</button>
             <button id="create3DSplineBtn">Create 3D Spline</button>
+        </div>
+        <div class="llm-section">
+            <h2>Generate Character with AI</h2>
+            <div class="llm-input-container">
+                <input type="text" id="llmPromptInput" placeholder="Describe the character you want to create...">
+                <button id="generateWithLLMBtn">Generate Character</button>
+            </div>
+            <div class="llm-examples">
+                <div class="llm-example">A cute cartoon cat with big eyes</div>
+                <div class="llm-example">A cartoon robot with a square head</div>
+                <div class="llm-example">A funny cartoon dinosaur standing upright</div>
+                <div class="llm-example">A cartoon character with four arms</div>
+            </div>
+            <div class="processing-steps">
+                <div class="step" id="step-generate">1. Generate</div>
+                <div class="step" id="step-process">2. Process</div>
+                <div class="step" id="step-analyze">3. Analyze</div>
+                <div class="step" id="step-3d">4. Create 3D</div>
+            </div>
         </div>
         <div class="result-section">
             <div class="canvas-container">
@@ -62,6 +83,31 @@
                 <div id="3dSplineContainer" class="3d-container">
                     <canvas id="splineCanvas"></canvas>
                 </div>
+                <div class="physics-controls">
+                    <button id="startPhysicsBtn">Start Physics Playground</button>
+                    <div class="physics-settings">
+                        <label>Gravity: <input type="range" id="gravitySlider" min="0" max="20" value="9.8" step="0.1"></label>
+                        <label>Bounce: <input type="range" id="bounceSlider" min="0" max="1" value="0.5" step="0.1"></label>
+                        <div class="object-controls">
+                            <button id="addBallBtn">Add Ball</button>
+                            <button id="addCubeBtn">Add Cube</button>
+                            <button id="resetObjectsBtn">Reset Objects</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="animation-controls">
+            <h3>Collision Animation Settings</h3>
+            <div class="animation-presets">
+                <button class="animation-preset" data-type="bounce">Bounce</button>
+                <button class="animation-preset" data-type="wobble">Wobble</button>
+                <button class="animation-preset" data-type="squash">Squash</button>
+                <button class="animation-preset" data-type="jiggle">Jiggle</button>
+            </div>
+            <div class="collision-feedback">
+                <label><input type="checkbox" id="soundToggle" checked> Sound Effects</label>
+                <label><input type="checkbox" id="particlesToggle" checked> Particle Effects</label>
             </div>
         </div>
     </div>

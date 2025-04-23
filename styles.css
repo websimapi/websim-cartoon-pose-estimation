@@ -301,3 +301,119 @@ button:hover {
     top: 8px;
 }
 
+.physics-controls {
+    margin-top: 15px;
+    background-color: #f8f9fa;
+    padding: 10px;
+    border-radius: 10px;
+}
+
+.physics-settings {
+    margin-top: 10px;
+    display: none;
+}
+
+.physics-settings.active {
+    display: block;
+}
+
+.physics-settings label {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+    justify-content: space-between;
+}
+
+.physics-settings input[type="range"] {
+    flex: 1;
+    margin-left: 10px;
+}
+
+.object-controls {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+#startPhysicsBtn {
+    background-color: #28a745;
+    width: 100%;
+}
+
+#startPhysicsBtn:hover {
+    background-color: #218838;
+}
+
+#addBallBtn {
+    background-color: #fd7e14;
+}
+
+#addCubeBtn {
+    background-color: #6f42c1;
+}
+
+#resetObjectsBtn {
+    background-color: #dc3545;
+}
+
+.animation-controls {
+    margin-top: 20px;
+    padding: 15px;
+    background-color: #f8f9fa;
+    border-radius: 10px;
+}
+
+.animation-controls h3 {
+    margin-top: 0;
+    margin-bottom: 15px;
+    text-align: center;
+    color: #343a40;
+}
+
+.animation-presets {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 15px;
+}
+
+.animation-preset {
+    background-color: #17a2b8;
+    font-size: 0.9rem;
+}
+
+.animation-preset.active {
+    background-color: #138496;
+    box-shadow: 0 0 0 2px white, 0 0 0 4px #138496;
+}
+
+.collision-feedback {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+}
+
+.collision-feedback label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.particle {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    pointer-events: none;
+}
+
+@keyframes collision-flash {
+    0% { filter: brightness(1); }
+    50% { filter: brightness(1.5); }
+    100% { filter: brightness(1); }
+}
+
+.collision-flash {
+    animation: collision-flash 0.3s ease;
+}
