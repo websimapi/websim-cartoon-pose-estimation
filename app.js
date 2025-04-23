@@ -31,6 +31,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     let sceneObjects = [];
     let parallaxLayers = [];
     let gravity = 0.5;
+    
+    // New physics and animation properties
+    let characterDeformation = { x: 1, y: 1 }; // Squash and stretch factors
+    let characterRotation = 0; // Rotation during impacts
+    let characterBones = []; // Store character bone structure
+    let impactForce = { x: 0, y: 0 }; // Force vector from collisions
+    let lastCollisionTime = 0; // Track time of last collision for animation timing
+    let characterElasticity = 0.3; // Bounce factor (0-1)
+    let characterMass = 1; // Mass factor for physics calculations
+    let characterFriction = 0.1; // Friction when on ground
 
     // Get LLM elements
     const llmPromptInput = document.getElementById('llmPromptInput');
@@ -1766,67 +1776,57 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Calculate appropriate scale based on image size and scene
         const maxDimension = Math.max(image.width, image.height);
         characterScale = 100 / maxDimension; // Target ~100px height in scene
+        
+        // Generate bone structure from outline
+        generateCharacterBones();
     }
-
-    // Simplify outline to reduce point count
-    function simplifyCharacterOutline(points, tolerance) {
-        if (points.length <= 2) return points;
+    
+    // Generate character bones based on outline
+    function generateCharacterBones() {
+        // Find center of mass
+        const centerX = characterOutline.reduce((sum, pt) => sum + pt.x, 0) / characterOutline.length;
+        const centerY = characterOutline.reduce((sum, pt) => sum + pt.y, 0) / characterOutline.length;
         
-        // Use Ramer-Douglas-Peucker algorithm for simplification
-        function rdp(startIdx, endIdx, epsilon) {
-            if (endIdx - startIdx <= 1) return;
+        // Calculate distances from center for all outline points
+        const pointsWithDistance = characterOutline.map(pt => ({
+            x: pt.x,
+            y: pt.y,
+            distance: Math.sqrt(Math.pow(pt.x - centerX, 2) + Math.pow(pt.y - centerY, 2)),
+            angle: Math.atan2(pt.y - centerY, pt.x - centerX)
+        }));
+        
+        // Sort by distance (largest first)
+        const sortedPoints = [...pointsWithDistance].sort((a, b) => b.distance - a.distance);
+        
+        // Array to store bones (key protrusions from center)
+        characterBones = [];
+        const usedAngles = new Set();
+        
+        // Find key protrusions (bones)
+        for (const point of sortedPoints) {
+            if (characterBones.length >= 8) break; // Limit to 8 bones for performance
             
-            let maxDist = 0;
-            let maxIdx = startIdx;
+            // Check if this angle is too close to an existing bone
+            const tooClose = Array.from(usedAngles).some(angle => {
+                const angleDiff = Math.abs(angle - point.angle);
+                return angleDiff < Math.PI / 9 || Math.abs(angleDiff - 2 * Math.PI) < Math.PI / 9;
+            });
             
-            const start = points[startIdx];
-            const end = points[endIdx];
-            
-            for (let i = startIdx + 1; i < endIdx; i++) {
-                const dist = pointToLineDistance(points[i], start, end);
-                if (dist > maxDist) {
-                    maxDist = dist;
-                    maxIdx = i;
-                }
-            }
-            
-            if (maxDist > epsilon) {
-                // Mark point for keeping
-                points[maxIdx].keep = true;
+            if (!tooClose) {
+                characterBones.push({
+                    start: { x: centerX, y: centerY },
+                    end: { x: point.x, y: point.y },
+                    originalEnd: { x: point.x, y: point.y }, // Store original for reset
+                    length: point.distance,
+                    angle: point.angle,
+                    deformation: 0 // Track deformation amount
+                });
                 
-                // Recursively simplify the two line segments
-                rdp(startIdx, maxIdx, epsilon);
-                rdp(maxIdx, endIdx, epsilon);
+                usedAngles.add(point.angle);
             }
         }
         
-        // Calculate distance from point to line
-        function pointToLineDistance(point, lineStart, lineEnd) {
-            const dx = lineEnd.x - lineStart.x;
-            const dy = lineEnd.y - lineStart.y;
-            const lineLengthSq = dx*dx + dy*dy;
-            
-            if (lineLengthSq === 0) {
-                return Math.sqrt((point.x - lineStart.x)**2 + (point.y - lineStart.y)**2);
-            }
-            
-            // Calculate projection
-            const t = ((point.x - lineStart.x) * dx + (point.y - lineStart.y) * dy) / lineLengthSq;
-            const projX = lineStart.x + t * dx;
-            const projY = lineStart.y + t * dy;
-            
-            return Math.sqrt((point.x - projX)**2 + (point.y - projY)**2);
-        }
-        
-        // Mark start and end points to keep
-        points[0].keep = true;
-        points[points.length - 1].keep = true;
-        
-        // Run algorithm
-        rdp(0, points.length - 1, tolerance);
-        
-        // Filter points marked to keep
-        return points.filter(p => p.keep);
+        console.log("Generated character bones:", characterBones);
     }
 
     // Reset character position
@@ -2277,29 +2277,50 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Apply gravity
         characterVelocity.y += gravity;
         
+        // Apply friction when on ground
+        if (isOnGround) {
+            characterVelocity.x *= (1 - characterFriction);
+        }
+        
         // Apply velocity to position
         characterPosition.x += characterVelocity.x;
         characterPosition.y += characterVelocity.y;
+        
+        // Apply terminal velocity
+        const terminalVelocity = 12;
+        characterVelocity.y = Math.min(characterVelocity.y, terminalVelocity);
         
         // Boundary checks
         // Left/right boundaries
         if (characterPosition.x < 0) {
             characterPosition.x = 0;
+            characterVelocity.x = 0;
         } else if (characterPosition.x > sceneCanvas.width) {
             characterPosition.x = sceneCanvas.width;
+            characterVelocity.x = 0;
         }
         
         // Bottom boundary (falls off screen)
         if (characterPosition.y > sceneCanvas.height) {
             resetCharacterPosition();
         }
+        
+        // Apply subtle squash and stretch based on vertical velocity
+        if (!isOnGround) {
+            const fallFactor = Math.min(Math.abs(characterVelocity.y) / 10, 1);
+            characterDeformation = {
+                x: 1 - fallFactor * 0.1,
+                y: 1 + fallFactor * 0.1
+            };
+        }
     }
 
-    // Check collisions with scene objects
+    // Enhanced collision detection with outline
     function checkCollisions() {
         isOnGround = false; // Reset ground status
+        let collisionOccurred = false;
         
-        // Calculate character bounds
+        // Calculate character bounds for broad phase
         const characterWidth = characterSprite.width * characterScale;
         const characterHeight = characterSprite.height * characterScale;
         
@@ -2309,6 +2330,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             top: characterPosition.y - characterHeight/2,
             bottom: characterPosition.y + characterHeight/2
         };
+        
+        // Reset deformation if no collision for a while
+        if (Date.now() - lastCollisionTime > 500) {
+            resetCharacterDeformation();
+        }
+        
+        // Transform outline points to world space with current position and scale
+        const worldOutline = characterOutline.map(point => ({
+            x: characterPosition.x + (point.x - characterSprite.width/2) * characterScale * characterDeformation.x * characterDirection,
+            y: characterPosition.y + (point.y - characterSprite.height/2) * characterScale * characterDeformation.y
+        }));
         
         // Check collision with each object
         sceneObjects.forEach(obj => {
@@ -2321,33 +2353,36 @@ document.addEventListener('DOMContentLoaded', async () => {
                 bottom: obj.y + obj.height/2
             };
             
-            // Check for collision
+            // Broad phase (rectangle intersection test)
             if (characterBounds.right > objBounds.left && 
                 characterBounds.left < objBounds.right && 
                 characterBounds.bottom > objBounds.top && 
                 characterBounds.top < objBounds.bottom) {
                 
-                // Determine collision side (simplified)
-                const overlapX = Math.min(characterBounds.right - objBounds.left, objBounds.right - characterBounds.left);
-                const overlapY = Math.min(characterBounds.bottom - objBounds.top, objBounds.bottom - characterBounds.top);
+                // Detailed collision test using outline points
+                const collisionPoints = [];
                 
-                // Vertical collision (landing on platform)
-                if (overlapY < overlapX && characterVelocity.y > 0 && 
-                    characterBounds.bottom - characterVelocity.y <= objBounds.top) {
-                    // Land on top
-                    characterPosition.y = objBounds.top - characterHeight/2;
-                    characterVelocity.y = 0;
-                    isOnGround = true;
-                }
-                // Horizontal collision
-                else if (overlapX < overlapY) {
-                    if (characterBounds.left < objBounds.left) {
-                        // Collision from left
-                        characterPosition.x = objBounds.left - characterWidth/2;
-                    } else {
-                        // Collision from right
-                        characterPosition.x = objBounds.right + characterWidth/2;
+                // Check each outline point against object
+                worldOutline.forEach(point => {
+                    if (point.x >= objBounds.left && point.x <= objBounds.right &&
+                        point.y >= objBounds.top && point.y <= objBounds.bottom) {
+                        collisionPoints.push(point);
                     }
+                });
+                
+                // If collision points found, handle collision response
+                if (collisionPoints.length > 0) {
+                    collisionOccurred = true;
+                    lastCollisionTime = Date.now();
+                    
+                    // Calculate collision normal and penetration depth
+                    const collisionInfo = calculateCollisionInfo(collisionPoints, objBounds);
+                    
+                    // Apply physics response
+                    applyCollisionResponse(collisionInfo, obj);
+                    
+                    // Deform character based on collision
+                    deformCharacterOnCollision(collisionInfo);
                 }
             }
         });
@@ -2363,7 +2398,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 bottom: obj.y + obj.height/2
             };
             
-            // Check for collision with collectible
+            // Check for collision with collectible (using simpler rectangle collision)
             if (characterBounds.right > objBounds.left && 
                 characterBounds.left < objBounds.right && 
                 characterBounds.bottom > objBounds.top && 
@@ -2372,12 +2407,291 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // Collect the item
                 obj.collected = true;
                 
-                // You could add score, play sound, etc.
+                // Apply small "grow" deformation as visual feedback
+                characterDeformation = { x: 1.1, y: 1.1 };
+                setTimeout(() => {
+                    characterDeformation = { x: 1, y: 1 };
+                }, 300);
             }
+        });
+        
+        // If no collision occurred, gradually restore character shape
+        if (!collisionOccurred && Date.now() - lastCollisionTime > 200) {
+            easeCharacterDeformation();
+        }
+    }
+
+    // Calculate collision information (normal, depth)
+    function calculateCollisionInfo(collisionPoints, objBounds) {
+        // Find the average collision point
+        const avgX = collisionPoints.reduce((sum, pt) => sum + pt.x, 0) / collisionPoints.length;
+        const avgY = collisionPoints.reduce((sum, pt) => sum + pt.y, 0) / collisionPoints.length;
+        
+        // Calculate distances to each edge of the object
+        const distToLeft = Math.abs(avgX - objBounds.left);
+        const distToRight = Math.abs(avgX - objBounds.right);
+        const distToTop = Math.abs(avgY - objBounds.top);
+        const distToBottom = Math.abs(avgY - objBounds.bottom);
+        
+        // Determine collision normal based on the smallest distance
+        let normal = { x: 0, y: 0 };
+        let depth = 0;
+        
+        if (distToTop <= Math.min(distToLeft, distToRight, distToBottom)) {
+            normal = { x: 0, y: -1 };
+            depth = distToTop;
+            isOnGround = characterVelocity.y >= 0; // Only count as on ground if falling
+        } else if (distToBottom <= Math.min(distToLeft, distToRight)) {
+            normal = { x: 0, y: 1 };
+            depth = distToBottom;
+        } else if (distToLeft <= distToRight) {
+            normal = { x: -1, y: 0 };
+            depth = distToLeft;
+        } else {
+            normal = { x: 1, y: 0 };
+            depth = distToRight;
+        }
+        
+        return {
+            point: { x: avgX, y: avgY },
+            normal,
+            depth,
+            count: collisionPoints.length
+        };
+    }
+
+    // Apply physical response to collision
+    function applyCollisionResponse(collisionInfo, obj) {
+        // Calculate impact force based on velocity and collision normal
+        const dotProduct = 
+            characterVelocity.x * collisionInfo.normal.x + 
+            characterVelocity.y * collisionInfo.normal.y;
+        
+        // No need to reverse velocity if already moving away from surface
+        if (dotProduct < 0) {
+            // Calculate reflection velocity with elasticity
+            const newVelocityX = characterVelocity.x - (1 + characterElasticity) * dotProduct * collisionInfo.normal.x;
+            const newVelocityY = characterVelocity.y - (1 + characterElasticity) * dotProduct * collisionInfo.normal.y;
+            
+            // Apply new velocity
+            characterVelocity.x = newVelocityX;
+            characterVelocity.y = newVelocityY;
+            
+            // Store impact force for animation
+            impactForce = {
+                x: -dotProduct * collisionInfo.normal.x * characterMass,
+                y: -dotProduct * collisionInfo.normal.y * characterMass
+            };
+            
+            // Apply position correction to prevent sinking
+            characterPosition.x += collisionInfo.normal.x * (collisionInfo.depth + 0.1);
+            characterPosition.y += collisionInfo.normal.y * (collisionInfo.depth + 0.1);
+        }
+        
+        // Handle special cases
+        if (collisionInfo.normal.y < 0) { // Top collision (landing)
+            // Additional landing effects
+            characterVelocity.y = 0; // Stop vertical movement
+            isOnGround = true;
+            
+            // Apply landing squash effect
+            const impactStrength = Math.min(1, Math.abs(dotProduct) / 10);
+            characterDeformation = {
+                x: 1 + impactStrength * 0.3,
+                y: 1 - impactStrength * 0.2
+            };
+        }
+        else if (collisionInfo.normal.x !== 0) { // Side collision
+            // Apply side impact stretch
+            const impactStrength = Math.min(1, Math.abs(dotProduct) / 8);
+            characterDeformation = {
+                x: 1 - impactStrength * 0.2 * Math.sign(collisionInfo.normal.x) * characterDirection,
+                y: 1 + impactStrength * 0.1
+            };
+            
+            // Apply a slight bounce rotation
+            characterRotation = Math.sign(collisionInfo.normal.x) * -0.1 * impactStrength;
+        }
+    }
+
+    // Deform character bones based on collision
+    function deformCharacterOnCollision(collisionInfo) {
+        // Deform character bones based on collision direction and force
+        if (!characterBones.length) return;
+        
+        // Calculate impact direction from character center
+        const impactVector = {
+            x: collisionInfo.point.x - characterPosition.x,
+            y: collisionInfo.point.y - characterPosition.y
+        };
+        
+        // Normalize impact vector
+        const impactLength = Math.sqrt(impactVector.x * impactVector.x + impactVector.y * impactVector.y);
+        if (impactLength > 0) {
+            impactVector.x /= impactLength;
+            impactVector.y /= impactLength;
+        }
+        
+        // Calculate impact angle
+        const impactAngle = Math.atan2(impactVector.y, impactVector.x * characterDirection);
+        
+        // Deform bones based on their proximity to impact angle
+        characterBones.forEach(bone => {
+            // Calculate angle difference (accounting for wrap-around)
+            let angleDiff = Math.abs(bone.angle - impactAngle);
+            if (angleDiff > Math.PI) {
+                angleDiff = 2 * Math.PI - angleDiff;
+            }
+            
+            // Apply deformation based on angle proximity (more deformation for closer bones)
+            const deformationFactor = Math.max(0, 1 - angleDiff / (Math.PI / 2));
+            const impactStrength = Math.min(1, Math.abs(impactForce.x) + Math.abs(impactForce.y));
+            
+            // Apply deformation
+            bone.deformation = deformationFactor * impactStrength * 0.3;
+            
+            // Deform bone end point
+            bone.end.x = bone.originalEnd.x - impactVector.x * bone.deformation * bone.length;
+            bone.end.y = bone.originalEnd.y - impactVector.y * bone.deformation * bone.length;
         });
     }
 
-    // Render the scene
+    // Reset character deformation gradually
+    function easeCharacterDeformation() {
+        // Ease back to normal shape
+        characterDeformation.x = characterDeformation.x * 0.9 + 1 * 0.1;
+        characterDeformation.y = characterDeformation.y * 0.9 + 1 * 0.1;
+        
+        // Reset rotation
+        characterRotation *= 0.9;
+        
+        // Reset bone deformations
+        characterBones.forEach(bone => {
+            bone.deformation *= 0.9;
+            
+            // Interpolate back to original position
+            bone.end.x = bone.end.x * 0.9 + bone.originalEnd.x * 0.1;
+            bone.end.y = bone.end.y * 0.9 + bone.originalEnd.y * 0.1;
+        });
+    }
+
+    // Complete reset of character deformation
+    function resetCharacterDeformation() {
+        characterDeformation = { x: 1, y: 1 };
+        characterRotation = 0;
+        
+        // Reset bones to original state
+        characterBones.forEach(bone => {
+            bone.deformation = 0;
+            bone.end.x = bone.originalEnd.x;
+            bone.end.y = bone.originalEnd.y;
+        });
+    }
+
+    // Enhanced character rendering with deformation
+    function renderCharacter() {
+        if (!characterSprite) return;
+        
+        const characterWidth = characterSprite.width * characterScale * characterDeformation.x;
+        const characterHeight = characterSprite.height * characterScale * characterDeformation.y;
+        
+        sceneCtx.save();
+        
+        // Position at character location
+        sceneCtx.translate(characterPosition.x, characterPosition.y);
+        
+        // Apply rotation
+        sceneCtx.rotate(characterRotation);
+        
+        // Flip based on direction
+        sceneCtx.scale(characterDirection, 1);
+        
+        // Apply animation based on state
+        if (characterState === 'walking') {
+            // Walking animation (bobbing up and down)
+            const walkCycle = (Date.now() % 1000) / 1000;
+            const bobAmount = Math.sin(walkCycle * Math.PI * 2) * 3;
+            sceneCtx.translate(0, -bobAmount);
+        } else if (characterState === 'jumping') {
+            // Jump animation (slight spin)
+            const jumpProgress = Math.min(1, Math.abs(characterVelocity.y) / 12);
+            const rotationAmount = jumpProgress * 0.2 * Math.sign(characterVelocity.y);
+            sceneCtx.rotate(rotationAmount);
+        }
+        
+        // Draw character
+        sceneCtx.drawImage(
+            characterSprite, 
+            -characterWidth/2, 
+            -characterHeight/2, 
+            characterWidth, 
+            characterHeight
+        );
+        
+        // Draw character collision outline if enabled
+        if (showCollisionToggle.checked) {
+            // Draw bounding box
+            sceneCtx.strokeStyle = 'rgba(0, 255, 0, 0.7)';
+            sceneCtx.lineWidth = 1;
+            sceneCtx.strokeRect(
+                -characterWidth/2, 
+                -characterHeight/2, 
+                characterWidth, 
+                characterHeight
+            );
+            
+            // Draw character center point
+            sceneCtx.fillStyle = 'red';
+            sceneCtx.beginPath();
+            sceneCtx.arc(0, 0, 3, 0, Math.PI * 2);
+            sceneCtx.fill();
+            
+            // Draw character outline
+            sceneCtx.strokeStyle = 'rgba(255, 255, 0, 0.7)';
+            sceneCtx.beginPath();
+            
+            // Transform outline points with current deformation
+            characterOutline.forEach((point, i) => {
+                const x = (point.x - characterSprite.width/2) * characterScale * characterDeformation.x;
+                const y = (point.y - characterSprite.height/2) * characterScale * characterDeformation.y;
+                
+                if (i === 0) {
+                    sceneCtx.moveTo(x, y);
+                } else {
+                    sceneCtx.lineTo(x, y);
+                }
+            });
+            
+            sceneCtx.closePath();
+            sceneCtx.stroke();
+            
+            // Draw bones
+            characterBones.forEach(bone => {
+                const startX = (bone.start.x - characterSprite.width/2) * characterScale * characterDeformation.x;
+                const startY = (bone.start.y - characterSprite.height/2) * characterScale * characterDeformation.y;
+                
+                const endX = (bone.end.x - characterSprite.width/2) * characterScale * characterDeformation.x;
+                const endY = (bone.end.y - characterSprite.height/2) * characterScale * characterDeformation.y;
+                
+                sceneCtx.strokeStyle = 'rgba(255, 0, 255, 0.7)';
+                sceneCtx.lineWidth = 2;
+                sceneCtx.beginPath();
+                sceneCtx.moveTo(startX, startY);
+                sceneCtx.lineTo(endX, endY);
+                sceneCtx.stroke();
+                
+                // Draw bone joint
+                sceneCtx.fillStyle = 'rgba(255, 0, 255, 0.7)';
+                sceneCtx.beginPath();
+                sceneCtx.arc(endX, endY, 4, 0, Math.PI * 2);
+                sceneCtx.fill();
+            });
+        }
+        
+        sceneCtx.restore();
+    }
+
+    // Enhanced scene rendering
     function renderScene() {
         sceneCtx.clearRect(0, 0, sceneCanvas.width, sceneCanvas.height);
         
@@ -2473,61 +2787,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
         
-        // Draw character
-        if (characterSprite) {
-            const characterWidth = characterSprite.width * characterScale;
-            const characterHeight = characterSprite.height * characterScale;
-            
-            sceneCtx.save();
-            
-            // Position at character location
-            sceneCtx.translate(characterPosition.x, characterPosition.y);
-            
-            // Flip based on direction
-            sceneCtx.scale(characterDirection, 1);
-            
-            // Apply animation based on state
-            if (characterState === 'walking') {
-                // Walking animation (bobbing up and down)
-                const walkCycle = (Date.now() % 1000) / 1000;
-                const bobAmount = Math.sin(walkCycle * Math.PI * 2) * 3;
-                sceneCtx.translate(0, -bobAmount);
-            } else if (characterState === 'jumping') {
-                // Jump animation (slight spin)
-                const jumpProgress = Math.min(1, Math.abs(characterVelocity.y) / 12);
-                const rotationAmount = jumpProgress * 0.2 * Math.sign(characterVelocity.y);
-                sceneCtx.rotate(rotationAmount);
-            }
-            
-            // Draw character
-            sceneCtx.drawImage(
-                characterSprite, 
-                -characterWidth/2, 
-                -characterHeight/2, 
-                characterWidth, 
-                characterHeight
-            );
-            
-            // Draw character collision outline if enabled
-            if (showCollisionToggle.checked) {
-                sceneCtx.strokeStyle = 'rgba(0, 255, 0, 0.7)';
-                sceneCtx.lineWidth = 1;
-                sceneCtx.strokeRect(
-                    -characterWidth/2, 
-                    -characterHeight/2, 
-                    characterWidth, 
-                    characterHeight
-                );
-                
-                // Draw character center point
-                sceneCtx.fillStyle = 'red';
-                sceneCtx.beginPath();
-                sceneCtx.arc(0, 0, 3, 0, Math.PI * 2);
-                sceneCtx.fill();
-            }
-            
-            sceneCtx.restore();
-        }
+        // Draw character with deformation
+        renderCharacter();
     }
 
     detectBtn.addEventListener('click', detectPoseAndObjects);
