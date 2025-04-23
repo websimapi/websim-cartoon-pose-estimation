@@ -1,0 +1,78 @@
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Cartoon Pose Estimation</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/helpers/AxesHelper.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.11.4/gsap.min.js"></script>
+    <script type="importmap">
+    {
+        "imports": {
+            "websim": "https://esm.run/@websim/client-api"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div class="preloader" id="preloader">
+        <div class="preloader-content">
+            <div class="spinner"></div>
+            <div class="preloader-text">Processing character...</div>
+        </div>
+    </div>
+    <div class="container">
+        <h1>Cartoon Character Wake-UP Animation</h1>
+        <div class="upload-section">
+            <input type="file" id="imageUpload" accept="image/*">
+            <button id="detectBtn">Analyze Pose</button>
+            <button id="drawOutlineBtn">Draw Outline</button>
+            <button id="create3DSplineBtn">Create 3D Spline</button>
+        </div>
+        <div class="result-section">
+            <div class="canvas-container">
+                <canvas id="inputCanvas"></canvas>
+                <div id="resultText"></div>
+                <div id="objectDetectionResult"></div>
+            </div>
+            <div class="right-section">
+                <div class="3d-controls">
+                    <label>
+                        <input type="checkbox" id="showTextureToggle" checked>
+                        Show Texture
+                    </label>
+                    <label>
+                        <input type="checkbox" id="showWireframeToggle">
+                        Show Wireframe
+                    </label>
+                    <label>
+                        <input type="checkbox" id="showOutlineToggle" checked>
+                        Show 3D Outline
+                    </label>
+                    <label>
+                        <input type="checkbox" id="showBonesToggle" checked>
+                        Show Bones
+                    </label>
+                    <label>
+                        <input type="checkbox" id="showAxesToggle" checked>
+                        Show Axes
+                    </label>
+                </div>
+                <div id="3dSplineContainer" class="3d-container">
+                    <canvas id="splineCanvas"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script type="module">
+        import * as websim from 'websim';
+        window.websim = websim;
+    </script>
+    <script src="app.js"></script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
