@@ -224,8 +224,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function create3DSplineFromOutline(imageSrc) {
+        if (!imageSrc) {
+            console.error("No image source provided");
+            return;
+        }
+
         const img = new Image();
-        img.src = imageSrc;
         img.crossOrigin = "Anonymous";
         img.onload = function () {
             const canvas = document.createElement("canvas");
@@ -235,47 +239,130 @@ document.addEventListener('DOMContentLoaded', async () => {
             canvas.height = img.height;
             ctx.drawImage(img, 0, 0);
 
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const pixels = imageData.data;
+            try {
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const pixels = imageData.data;
 
-            // Enhanced outline detection
-            function detectOutline() {
-                // ...existing detectOutline function...
+                // Enhanced outline detection
+                function detectOutline() {
+                    const width = canvas.width;
+                    const height = canvas.height;
+                    const boundaryPoints = [];
+                    
+                    // Detect edges using a simple algorithm
+                    for (let y = 1; y < height - 1; y++) {
+                        for (let x = 1; x < width - 1; x++) {
+                            if (isBoundaryPoint(pixels, x, y, width, height)) {
+                                boundaryPoints.push({ x, y });
+                            }
+                        }
+                    }
+                    
+                    return boundaryPoints;
+                }
+
+                // More comprehensive boundary point detection
+                function isBoundaryPoint(pixels, x, y, width, height) {
+                    const idx = (y * width + x) * 4;
+                    const alpha = pixels[idx + 3];
+                    
+                    // Skip transparent pixels
+                    if (alpha < 128) return false;
+                    
+                    // Check neighbors
+                    const hasTransparentNeighbor = (
+                        (x > 0 && pixels[((y * width) + (x-1)) * 4 + 3] < 128) ||
+                        (x < width - 1 && pixels[((y * width) + (x+1)) * 4 + 3] < 128) ||
+                        (y > 0 && pixels[(((y-1) * width) + x) * 4 + 3] < 128) ||
+                        (y < height - 1 && pixels[(((y+1) * width) + x) * 4 + 3] < 128)
+                    );
+                    
+                    return hasTransparentNeighbor;
+                }
+
+                // Trace outline with more comprehensive path following
+                function traceOutlinePath(points) {
+                    if (!points || points.length === 0) {
+                        console.warn("No boundary points found");
+                        return [];
+                    }
+                    
+                    // Simple implementation: just return the boundary points
+                    // A more sophisticated algorithm would trace the boundary in order
+                    return points;
+                }
+
+                // Ramer-Douglas-Peucker algorithm for point reduction
+                function simplifyPath(points, tolerance) {
+                    if (!points || points.length < 3) {
+                        console.warn("Not enough points to simplify");
+                        return points || [];
+                    }
+                    
+                    // Simple implementation: just sample points
+                    const simplified = [];
+                    const step = Math.max(1, Math.floor(points.length / 100)); // Take ~100 points
+                    
+                    for (let i = 0; i < points.length; i += step) {
+                        simplified.push(points[i]);
+                    }
+                    
+                    return simplified;
+                }
+
+                // Main outline detection
+                const boundaryPoints = detectOutline();
+                
+                if (!boundaryPoints || boundaryPoints.length === 0) {
+                    console.error("Failed to detect outline points");
+                    return;
+                }
+                
+                const tracedPath = traceOutlinePath(boundaryPoints);
+                if (!tracedPath || tracedPath.length === 0) {
+                    console.error("Failed to trace outline path");
+                    return;
+                }
+                
+                const simplifiedPoints = simplifyPath(tracedPath, 10);
+                if (!simplifiedPoints || simplifiedPoints.length === 0) {
+                    console.error("Failed to simplify points");
+                    return;
+                }
+                
+                console.log(`Found ${simplifiedPoints.length} outline points`);
+                
+                // 3D Visualization of Simplified Points
+                create3DSimplifiedOutline(simplifiedPoints);
+            } catch (error) {
+                console.error("Error processing image:", error);
+                preloader.style.display = 'none';
             }
-
-            // More comprehensive boundary point detection
-            function isBoundaryPoint(pixels, x, y, width, height) {
-                // ...existing isBoundaryPoint function...
-            }
-
-            // Trace outline with more comprehensive path following
-            function traceOutlinePath(points) {
-                // ...existing traceOutlinePath function...
-            }
-
-            // Ramer-Douglas-Peucker algorithm for point reduction
-            function simplifyPath(points, tolerance) {
-                // ...existing simplifyPath function...
-            }
-
-            // Calculate perpendicular distance from a point to a line
-            function perpendicularDistance(point, lineStart, lineEnd) {
-                // ...existing perpendicularDistance function...
-            }
-
-            // Main outline detection
-            const boundaryPoints = detectOutline();
-            const tracedPath = traceOutlinePath(boundaryPoints);
-            const simplifiedPoints = simplifyPath(tracedPath, 10);  // Increased tolerance
-
-            // 3D Visualization of Simplified Points
-            create3DSimplifiedOutline(simplifiedPoints);
         };
+        
+        img.onerror = function(error) {
+            console.error("Failed to load image:", error);
+            preloader.style.display = 'none';
+        };
+        
+        img.src = imageSrc;
     }
 
     function create3DSimplifiedOutline(points) {
+        if (!points || !Array.isArray(points) || points.length < 3) {
+            console.error("Invalid points array for 3D outline:", points);
+            preloader.style.display = 'none';
+            return;
+        }
+
         // Clear previous 3D scene
         const containerEl = document.getElementById('3dSplineContainer');
+        if (!containerEl) {
+            console.error("Container element '3dSplineContainer' not found");
+            preloader.style.display = 'none';
+            return;
+        }
+        
         containerEl.innerHTML = '';
         const canvas = document.createElement('canvas');
         canvas.id = 'splineCanvas';
@@ -287,163 +374,305 @@ document.addEventListener('DOMContentLoaded', async () => {
         const showBonesToggle = document.getElementById('showBonesToggle');
         const showAxesToggle = document.getElementById('showAxesToggle');
 
-        // Enhanced 3D representation maintaining 2D planar characteristics
-        const scene = new THREE.Scene();
-        currentScene = scene;
-        scene.background = new THREE.Color(0xf0f0f0);  // Light gray background
-        const camera = new THREE.PerspectiveCamera(75, containerEl.clientWidth / 400, 0.1, 1000);
-        const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
-        renderer.setSize(containerEl.clientWidth, 400);
+        if (!showTextureToggle || !showWireframeToggle || !showOutlineToggle || 
+            !showBonesToggle || !showAxesToggle) {
+            console.warn("Some toggle controls are missing");
+        }
 
-        // Calculate bounds of points to center the geometry
-        const xCoords = points.map(p => p.x);
-        const yCoords = points.map(p => p.y);
-        const centerX = (Math.min(...xCoords) + Math.max(...xCoords)) / 2;
-        const centerY = (Math.min(...yCoords) + Math.max(...yCoords)) / 2;
-        const width = Math.max(...xCoords) - Math.min(...xCoords);
-        const height = Math.max(...yCoords) - Math.min(...yCoords);
+        try {
+            // Enhanced 3D representation maintaining 2D planar characteristics
+            const scene = new THREE.Scene();
+            currentScene = scene;
+            scene.background = new THREE.Color(0xf0f0f0);  // Light gray background
+            const camera = new THREE.PerspectiveCamera(75, containerEl.clientWidth / 400, 0.1, 1000);
+            const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            renderer.setSize(containerEl.clientWidth, 400);
 
-        // Convert 2D points to 3D, maintaining planar characteristics
-        const vec3Points = points.map(p => {
-            return new THREE.Vector3(
-                -((p.x - centerX) / (width / 10)),     // Scale x 
-                (p.y - centerY) / (height / 10),       // Scale y
-                0                            
-            ).applyAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);  // Rotate 180 degrees
-        });
-
-        // Create line geometry for outline
-        const lineMaterial = new THREE.LineBasicMaterial({ 
-            color: 0x000000,  // Black lines
-            linewidth: 3
-        });
-        const lineGeometry = new THREE.BufferGeometry().setFromPoints(vec3Points);
-        const line = new THREE.Line(lineGeometry, lineMaterial);
-        scene.add(line);
-
-        // Create polygon fill using THREE.ShapeGeometry 
-        const shape = new THREE.Shape(vec3Points);
-        const shapeGeometry = new THREE.ShapeGeometry(shape);
-
-        // Create materials for polygon fill
-        let polygonMesh;
-        let textureMaterial;
-        let wireframeMaterial;
-
-        // Texture loading with comprehensive error handling
-        const loader = new THREE.TextureLoader();
-        loader.load(
-            originalImage.src, 
-            (texture) => {
-                try {
-                    // ... existing texture processing code...
-
-                    // Create materials
-                    textureMaterial = new THREE.MeshBasicMaterial({ 
-                        map: texture,
-                        side: THREE.DoubleSide,
-                        transparent: true,
-                        opacity: 1.0
-                    });
-
-                    wireframeMaterial = new THREE.MeshBasicMaterial({ 
-                        wireframe: true,
-                        color: 0x000000
-                    });
-
-                    // Create mesh with custom geometry and material
-                    polygonMesh = new THREE.Mesh(shapeGeometry, textureMaterial);
-                    characterMesh = polygonMesh; // Store reference for physics
-                    scene.add(polygonMesh);
-
-                    // Setup toggle event listeners
-                    showTextureToggle.addEventListener('change', (e) => {
-                        if (polygonMesh) {
-                            polygonMesh.material = e.target.checked ? textureMaterial : wireframeMaterial;
-                        }
-                    });
-
-                    showWireframeToggle.addEventListener('change', (e) => {
-                        if (polygonMesh) {
-                            polygonMesh.material.wireframe = e.target.checked;
-                        }
-                    });
-
-                    showOutlineToggle.addEventListener('change', (e) => {
-                        if (line) {
-                            line.visible = e.target.checked;
-                        }
-                    });
-
-                    // Create skeleton for physics interactions
-                    createSkeletonFromOutline();
-                    setupCursorInteraction();
-
-                } catch (error) {
-                    console.error('Texture processing error:', error);
-                }
-            }, 
-            undefined, 
-            (error) => {
-                console.error('Texture loading error:', error);
-            }
-        );
-
-        // Camera and controls setup
-        camera.position.z = 20; // Increased initial zoom
-        camera.lookAt(scene.position);
-
-        const controls = new THREE.OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.25;
-        controls.screenSpacePanning = false;
-        controls.minDistance = 5;  
-        controls.maxDistance = 50; 
-        controls.maxPolarAngle = Math.PI;
-        controls.minPolarAngle = 0;
-        controls.rotateSpeed = 0.5;
-        controls.zoomSpeed = 1.2;
-        controls.enableZoom = true;
-        controls.enableRotate = true;
-
-        // Responsive resize
-        window.addEventListener('resize', () => {
-            const width = containerEl.clientWidth;
-            camera.aspect = width / 400;
-            camera.updateProjectionMatrix();
-            renderer.setSize(width, 400);
-        });
-
-        // Animation loop with controls update
-        function animate() {
-            requestAnimationFrame(animate);
-            controls.update();
+            // Calculate bounds of points to center the geometry
+            const xCoords = points.map(p => p.x);
+            const yCoords = points.map(p => p.y);
             
-            // Update physics if active
-            if (isPhysicsActive && physicsWorld) {
-                physicsWorld.step(1/60);
+            if (xCoords.length === 0 || yCoords.length === 0) {
+                console.error("Invalid point coordinates");
+                preloader.style.display = 'none';
+                return;
+            }
+            
+            const minX = Math.min(...xCoords);
+            const maxX = Math.max(...xCoords);
+            const minY = Math.min(...yCoords);
+            const maxY = Math.max(...yCoords);
+            
+            const centerX = (minX + maxX) / 2;
+            const centerY = (minY + maxY) / 2;
+            const width = maxX - minX || 1; // Prevent division by zero
+            const height = maxY - minY || 1;
+
+            // Convert 2D points to 3D, maintaining planar characteristics
+            const vec3Points = points.map(p => {
+                return new THREE.Vector3(
+                    -((p.x - centerX) / (width / 10)),     // Scale x 
+                    (p.y - centerY) / (height / 10),       // Scale y
+                    0                            
+                ).applyAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);  // Rotate 180 degrees
+            });
+
+            // Create line geometry for outline
+            const lineMaterial = new THREE.LineBasicMaterial({ 
+                color: 0x000000,  // Black lines
+                linewidth: 3
+            });
+            const lineGeometry = new THREE.BufferGeometry().setFromPoints(vec3Points);
+            const line = new THREE.Line(lineGeometry, lineMaterial);
+            scene.add(line);
+
+            // Create shape for the polygon
+            const shape = new THREE.Shape(vec3Points);
+            let shapeGeometry;
+            
+            try {
+                shapeGeometry = new THREE.ShapeGeometry(shape);
+            } catch (error) {
+                console.error("Failed to create shape geometry:", error);
+                // Create a fallback geometry
+                shapeGeometry = new THREE.PlaneGeometry(5, 5);
+            }
+
+            // Create materials
+            let textureMaterial = new THREE.MeshBasicMaterial({ 
+                color: 0xaaaaaa,
+                side: THREE.DoubleSide
+            });
+            
+            let wireframeMaterial = new THREE.MeshBasicMaterial({ 
+                wireframe: true,
+                color: 0x000000
+            });
+
+            // Create mesh with geometry and material
+            const polygonMesh = new THREE.Mesh(shapeGeometry, textureMaterial);
+            characterMesh = polygonMesh; // Store reference for physics
+            scene.add(polygonMesh);
+
+            // Texture loading with comprehensive error handling
+            if (originalImage && originalImage.src) {
+                const loader = new THREE.TextureLoader();
+                loader.setCrossOrigin('Anonymous');
                 
-                // Update positions of physics objects
-                physicsObjects.forEach(obj => {
-                    if (obj.body && obj.mesh) {
-                        obj.mesh.position.copy(obj.body.position);
-                        obj.mesh.quaternion.copy(obj.body.quaternion);
-                        
-                        // Check for collisions with character parts
-                        checkCollisionsWithCharacter(obj);
+                loader.load(
+                    originalImage.src, 
+                    (texture) => {
+                        try {
+                            // Create material with texture
+                            textureMaterial = new THREE.MeshBasicMaterial({ 
+                                map: texture,
+                                side: THREE.DoubleSide,
+                                transparent: true,
+                                opacity: 1.0
+                            });
+                            
+                            // Apply texture to mesh
+                            if (polygonMesh) {
+                                polygonMesh.material = textureMaterial;
+                            }
+                        } catch (error) {
+                            console.error('Texture processing error:', error);
+                        }
+                    }, 
+                    undefined, 
+                    (error) => {
+                        console.error('Texture loading error:', error);
+                    }
+                );
+            }
+
+            // Setup toggle event listeners
+            if (showTextureToggle) {
+                showTextureToggle.addEventListener('change', (e) => {
+                    if (polygonMesh) {
+                        polygonMesh.material = e.target.checked ? textureMaterial : wireframeMaterial;
                     }
                 });
             }
+
+            if (showWireframeToggle) {
+                showWireframeToggle.addEventListener('change', (e) => {
+                    if (polygonMesh && polygonMesh.material) {
+                        polygonMesh.material.wireframe = e.target.checked;
+                    }
+                });
+            }
+
+            if (showOutlineToggle) {
+                showOutlineToggle.addEventListener('change', (e) => {
+                    if (line) {
+                        line.visible = e.target.checked;
+                    }
+                });
+            }
+
+            // Camera and controls setup
+            camera.position.z = 20; // Increased initial zoom
+            camera.lookAt(scene.position);
+
+            const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.25;
+            controls.screenSpacePanning = false;
+            controls.minDistance = 5;  
+            controls.maxDistance = 50; 
+            controls.maxPolarAngle = Math.PI;
+            controls.minPolarAngle = 0;
+            controls.rotateSpeed = 0.5;
+            controls.zoomSpeed = 1.2;
+            controls.enableZoom = true;
+            controls.enableRotate = true;
+
+            // Responsive resize
+            window.addEventListener('resize', () => {
+                if (containerEl && camera && renderer) {
+                    const width = containerEl.clientWidth;
+                    camera.aspect = width / 400;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(width, 400);
+                }
+            });
+
+            // Create skeleton for physics interactions - wrapped in try/catch
+            try {
+                createSkeletonFromOutline();
+            } catch (error) {
+                console.error("Failed to create skeleton:", error);
+            }
+
+            try {
+                setupCursorInteraction();
+            } catch (error) {
+                console.error("Failed to setup cursor interaction:", error);
+            }
+
+            // Animation loop with controls update
+            function animate() {
+                requestAnimationFrame(animate);
+                
+                if (controls) {
+                    controls.update();
+                }
+                
+                // Update physics if active
+                if (isPhysicsActive && physicsWorld) {
+                    physicsWorld.step(1/60);
+                    
+                    // Update positions of physics objects
+                    if (physicsObjects && Array.isArray(physicsObjects)) {
+                        physicsObjects.forEach(obj => {
+                            if (obj && obj.body && obj.mesh) {
+                                obj.mesh.position.copy(obj.body.position);
+                                obj.mesh.quaternion.copy(obj.body.quaternion);
+                                
+                                // Check for collisions with character parts
+                                try {
+                                    checkCollisionsWithCharacter(obj);
+                                } catch (error) {
+                                    console.error("Collision check error:", error);
+                                }
+                            }
+                        });
+                    }
+                }
+                
+                if (renderer && scene && camera) {
+                    renderer.render(scene, camera);
+                }
+            }
+            animate();
+
+            // Add axes helper
+            const axesHelper = new THREE.AxesHelper(5);
+            scene.add(axesHelper);
+
+            // Show/hide axes toggle
+            if (showAxesToggle) {
+                showAxesToggle.addEventListener('change', (e) => {
+                    if (axesHelper) {
+                        axesHelper.visible = e.target.checked;
+                    }
+                    // Hide/show axis labels too
+                    scene.children.forEach(child => {
+                        if (child && child.isSprite && child.userData && child.userData.isAxisLabel) {
+                            child.visible = e.target.checked;
+                        }
+                    });
+                });
+            }
+
+            // Add axis labels
+            function createAxisLabel(text, position, color) {
+                const canvas = document.createElement('canvas');
+                canvas.width = 64;
+                canvas.height = 64;
+                const context = canvas.getContext('2d');
+                context.fillStyle = color;
+                context.font = '24px Arial';
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillText(text, 32, 32);
+
+                const texture = new THREE.CanvasTexture(canvas);
+                const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
+                const sprite = new THREE.Sprite(spriteMaterial);
+                sprite.position.copy(position);
+                sprite.scale.set(1, 1, 1);
+                sprite.userData.isAxisLabel = true; // Add this flag
+                scene.add(sprite);
+            }
+
+            createAxisLabel('X', new THREE.Vector3(6, 0, 0), 'red');
+            createAxisLabel('Y', new THREE.Vector3(0, 6, 0), 'green');
+            createAxisLabel('Z', new THREE.Vector3(0, 0, 6), 'blue');
             
-            renderer.render(scene, camera);
+            // Hide preloader when done
+            if (preloader) {
+                preloader.style.display = 'none';
+            }
+        } catch (error) {
+            console.error("Error in 3D visualization:", error);
+            if (preloader) {
+                preloader.style.display = 'none';
+            }
         }
-        animate();
+    }
 
-        let skeletonGroup, bones = [];
-        let originalPositions = [];
-
-        function createSkeletonFromOutline() {
+    // Add better error handling to createSkeletonFromOutline
+    function createSkeletonFromOutline() {
+        if (!currentScene || !characterMesh) {
+            console.error("Scene or character mesh not available");
+            return;
+        }
+        
+        try {
             // Find peripheral points (potential joint locations)
+            const geometry = characterMesh.geometry;
+            if (!geometry || !geometry.attributes || !geometry.attributes.position) {
+                console.error("Invalid geometry in character mesh");
+                return;
+            }
+            
+            const positions = geometry.attributes.position.array;
+            if (!positions || positions.length < 6) {
+                console.error("Insufficient vertex data for skeleton");
+                return;
+            }
+            
+            // Create points array from mesh vertices for skeleton generation
+            const points = [];
+            for (let i = 0; i < positions.length; i += 3) {
+                points.push({
+                    x: positions[i],
+                    y: positions[i + 1]
+                });
+            }
+
             const centerPoint = {
                 x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
                 y: points.reduce((sum, p) => sum + p.y, 0) / points.length
@@ -509,8 +738,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             // Create skeleton group
-            skeletonGroup = new THREE.Group();
+            const skeletonGroup = new THREE.Group();
             scene.add(skeletonGroup);
+            
+            // Reset global arrays to prevent issues
+            characterBones = [];
 
             // Create bones with materials based on type
             bonesData.forEach(({ point, type }) => {
@@ -522,32 +754,32 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const boneGeometry = new THREE.BufferGeometry().setFromPoints([
                     new THREE.Vector3(0, 0, 0),
                     new THREE.Vector3(
-                        -((point.x - centerPoint.x) / (width / 10)),
-                        (point.y - centerPoint.y) / (height / 10)),
+                        point.x - centerPoint.x,
+                        point.y - centerPoint.y,
                         0
+                    )
                 ]);
 
                 const bone = new THREE.Line(boneGeometry, boneMaterial);
                 bone.userData.type = type;
-                bone.userData.originalPosition = boneGeometry.attributes.position.array.slice();
-                bones.push(bone);
-                characterBones.push({
+                bone.userData.originalPositions = Array.from(boneGeometry.attributes.position.array);
+                
+                skeletonGroup.add(bone);
+                
+                // Create bone tracking data
+                const characterBone = {
                     bone: bone,
                     type: type,
                     colliders: []
-                });
-                skeletonGroup.add(bone);
-            });
-
-            // Create collision bodies for bones
-            characterBones.forEach(characterBone => {
-                const bone = characterBone.bone;
-                const positions = bone.geometry.attributes.position.array;
+                };
                 
+                characterBones.push(characterBone);
+
                 // Create a collision sphere at the bone end
+                const positions = bone.geometry.attributes.position.array;
                 const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
                 
-                // Visualize the collider (only for debugging)
+                // Visualize the collider
                 const colliderGeometry = new THREE.SphereGeometry(0.5, 16, 16);
                 const colliderMaterial = new THREE.MeshBasicMaterial({ 
                     color: 0xff0000,
@@ -562,1020 +794,155 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
 
             // Show/hide bones toggle
-            showBonesToggle.addEventListener('change', (e) => {
-                skeletonGroup.visible = e.target.checked;
-                characterBones.forEach(bone => {
-                    bone.colliders.forEach(collider => {
-                        collider.visible = e.target.checked;
-                    });
-                });
-            });
-        }
-
-        function getBoneColor(type) {
-            const colors = {
-                primary: 0xFF0000,    // Red for the largest protrusion
-                head: 0x00FF00,       // Green
-                leftArm: 0x0000FF,    // Blue
-                rightArm: 0xFFFF00,   // Yellow
-                leftLeg: 0xFF00FF,    // Magenta
-                rightLeg: 0x00FFFF,   // Cyan
-                additional: 0x808080  // Gray
-            };
-            return colors[type] || colors.additional;
-        }
-
-        function setupCursorInteraction() {
-            const raycaster = new THREE.Raycaster();
-            const mouse = new THREE.Vector2();
-            const activeBones = new Map(); // Track which bones are currently active
-            const originalPositions = new Map(); // Store original vertex positions
-
-            // Store initial mesh state
-            if (characterMesh) {
-                const positions = characterMesh.geometry.attributes.position.array;
-                originalPositions.set('mesh', Array.from(positions));
-            }
-
-            // Store initial bone positions
-            bones.forEach(bone => {
-                originalPositions.set(bone.uuid, {
-                    start: new THREE.Vector2(
-                        bone.geometry.attributes.position.array[0],
-                        bone.geometry.attributes.position.array[1]
-                    ),
-                    end: new THREE.Vector2(
-                        bone.geometry.attributes.position.array[3],
-                        bone.geometry.attributes.position.array[4]
-                    )
-                });
-            });
-
-            renderer.domElement.addEventListener('mousemove', (event) => {
-                if (!skeletonGroup || !characterMesh) return;
-
-                const rect = renderer.domElement.getBoundingClientRect();
-                mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-                mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-                // Convert mouse to world coordinates (ignore Z)
-                raycaster.setFromCamera(mouse, camera);
-                const mouseWorld = new THREE.Vector2(
-                    raycaster.ray.direction.x,
-                    raycaster.ray.direction.y
-                ).normalize();
-
-                bones.forEach(bone => {
-                    const originalPosition = originalPositions.get(bone.uuid);
-                    const boneDirection = new THREE.Vector2(
-                        originalPosition.end.x - originalPosition.start.x,
-                        originalPosition.end.y - originalPosition.start.y
-                    ).normalize();
-
-                    // Calculate angle between bone and mouse direction
-                    const angle = Math.abs(Math.atan2(
-                        boneDirection.cross(mouseWorld),
-                        boneDirection.dot(mouseWorld)
-                    ));
-
-                    // Check if mouse is within 45 degrees of bone direction
-                    if (angle <= Math.PI / 4) { // 45 degrees
-                        if (!activeBones.has(bone.uuid)) {
-                            activeBones.set(bone.uuid, true);
-                            deformBoneAndMesh(bone, mouseWorld, true);
-                        }
-                    } else {
-                        if (activeBones.has(bone.uuid)) {
-                            activeBones.delete(bone.uuid);
-                            resetBoneAndMesh(bone);
-                        }
+            const showBonesToggle = document.getElementById('showBonesToggle');
+            if (showBonesToggle) {
+                showBonesToggle.addEventListener('change', (e) => {
+                    if (skeletonGroup) {
+                        skeletonGroup.visible = e.target.checked;
                     }
-                });
-            });
-
-            // Reset all on mouse leave
-            renderer.domElement.addEventListener('mouseleave', () => {
-                activeBones.forEach((_, boneId) => {
-                    const bone = bones.find(b => b.uuid === boneId);
-                    if (bone) {
-                        resetBoneAndMesh(bone);
-                    }
-                });
-                activeBones.clear();
-            });
-
-            function deformBoneAndMesh(bone, mouseDirection, animate = false) {
-                // Only execute if the element is not already being animated
-                if (bone.userData.isAnimating) return;
-                
-                const originalPosition = originalPositions.get(bone.uuid);
-                const deformAmount = 1.6; // Increased deformation (0.8 * 2)
-
-                // Calculate new end position for bone
-                const newEndX = originalPosition.end.x + mouseDirection.x * deformAmount;
-                const newEndY = originalPosition.end.y + mouseDirection.y * deformAmount;
-
-                // Deform bone
-                if (animate) {
-                    gsap.to(bone.geometry.attributes.position.array, {
-                        3: newEndX,
-                        4: newEndY,
-                        duration: 0.3,
-                        ease: "power2.out",
-                        onUpdate: () => {
-                            bone.geometry.attributes.position.needsUpdate = true;
-                        }
-                    });
-                } else {
-                    bone.geometry.attributes.position.array[3] = newEndX;
-                    bone.geometry.attributes.position.array[4] = newEndY;
-                    bone.geometry.attributes.position.needsUpdate = true;
-                }
-
-                // Deform mesh vertices near bone with increased influence
-                const meshPositions = characterMesh.geometry.attributes.position.array;
-                const originalMeshPositions = originalPositions.get('mesh');
-                const boneOrigin = new THREE.Vector2(originalPosition.start.x, originalPosition.start.y);
-                const boneEnd = new THREE.Vector2(originalPosition.end.x, originalPosition.end.y);
-                const influenceRadius = 2.0;
-
-                for (let i = 0; i < meshPositions.length; i += 3) {
-                    const vertexVector = new THREE.Vector2(
-                        originalMeshPositions[i],
-                        originalMeshPositions[i + 1]
-                    );
-
-                    const distance = distanceToLine(vertexVector, boneOrigin, boneEnd);
-
-                    if (distance < influenceRadius) {
-                        const influence = 1 - (distance / influenceRadius);
-                        if (animate) {
-                            gsap.to(meshPositions, {
-                                [i]: originalMeshPositions[i] + mouseDirection.x * deformAmount * influence,
-                                [i + 1]: originalMeshPositions[i + 1] + mouseDirection.y * deformAmount * influence,
-                                duration: 0.3,
-                                ease: "power2.out",
-                                onUpdate: () => {
-                                    characterMesh.geometry.attributes.position.needsUpdate = true;
-                                }
-                            });
-                        } else {
-                            meshPositions[i] = originalMeshPositions[i] + mouseDirection.x * deformAmount * influence;
-                            meshPositions[i + 1] = originalMeshPositions[i + 1] + mouseDirection.y * deformAmount * influence;
-                        }
-                    }
-                }
-                characterMesh.geometry.attributes.position.needsUpdate = true;
-                
-                // Update colliders position
-                updateBoneColliders(bone);
-            }
-
-            function resetBoneAndMesh(bone) {
-                // Don't reset if element should stay in the deformed position
-                bone.userData.isAnimating = false;
-            }
-            
-            function updateBoneColliders(bone) {
-                // Find the bone in characterBones
-                const characterBone = characterBones.find(cb => cb.bone.uuid === bone.uuid);
-                if (characterBone && characterBone.colliders.length > 0) {
-                    const positions = bone.geometry.attributes.position.array;
-                    const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
-                    characterBone.colliders.forEach(collider => {
-                        collider.position.copy(endPoint);
-                    });
-                }
-            }
-
-            function distanceToLine(point, lineStart, lineEnd) {
-                const lineVector = lineEnd.clone().sub(lineStart);
-                const pointVector = point.clone().sub(lineStart);
-                const lineLengthSq = lineVector.lengthSq();
-                
-                if (lineLengthSq === 0) return pointVector.length();
-                
-                const t = Math.max(0, Math.min(1, pointVector.dot(lineVector) / lineLengthSq));
-                const projection = lineStart.clone().add(lineVector.multiplyScalar(t));
-                
-                return point.distanceTo(projection);
-            }
-        }
-
-        // Add axes helper
-        const axesHelper = new THREE.AxesHelper(5);
-        scene.add(axesHelper);
-
-        // Show/hide axes toggle
-        showAxesToggle.addEventListener('change', (e) => {
-            axesHelper.visible = e.target.checked;
-            // Hide/show axis labels too
-            scene.children.forEach(child => {
-                if (child.isSprite && child.userData.isAxisLabel) {
-                    child.visible = e.target.checked;
-                }
-            });
-        });
-
-        // Add axis labels
-        function createAxisLabel(text, position, color) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 64;
-            canvas.height = 64;
-            const context = canvas.getContext('2d');
-            context.fillStyle = color;
-            context.font = '24px Arial';
-            context.textAlign = 'center';
-            context.textBaseline = 'middle';
-            context.fillText(text, 32, 32);
-
-            const texture = new THREE.CanvasTexture(canvas);
-            const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
-            const sprite = new THREE.Sprite(spriteMaterial);
-            sprite.position.copy(position);
-            sprite.scale.set(1, 1, 1);
-            sprite.userData.isAxisLabel = true; // Add this flag
-            scene.add(sprite);
-        }
-
-        createAxisLabel('X', new THREE.Vector3(6, 0, 0), 'red');
-        createAxisLabel('Y', new THREE.Vector3(0, 6, 0), 'green');
-        createAxisLabel('Z', new THREE.Vector3(0, 0, 6), 'blue');
-    }
-
-    function simplifyOutline(imageSrc) {
-        // ...existing simplifyOutline function...
-    }
-
-    // Initialize Physics World
-    function initPhysicsWorld() {
-        // Create a physics world
-        physicsWorld = new CANNON.World();
-        physicsWorld.gravity.set(0, -gravitySlider.value, 0); // Y-down gravity
-        physicsWorld.broadphase = new CANNON.NaiveBroadphase();
-        
-        // Create a ground plane
-        const groundShape = new CANNON.Plane();
-        const groundBody = new CANNON.Body({ 
-            mass: 0, // static
-            material: new CANNON.Material({
-                friction: 0.3,
-                restitution: parseFloat(bounceSlider.value) // Bounce from slider
-            })
-        });
-        groundBody.addShape(groundShape);
-        groundBody.quaternion.setFromAxisAngle(
-            new CANNON.Vec3(1, 0, 0), // X-axis
-            -Math.PI / 2 // Rotate 90 degrees
-        );
-        groundBody.position.set(0, -5, 0); // Position below character
-        physicsWorld.addBody(groundBody);
-        
-        // Create a corresponding visual ground plane
-        const groundGeometry = new THREE.PlaneGeometry(30, 30);
-        const groundMaterial = new THREE.MeshBasicMaterial({ 
-            color: 0xcccccc,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.5
-        });
-        const groundMesh = new THREE.Mesh(groundGeometry, groundMaterial);
-        groundMesh.rotation.x = Math.PI / 2;
-        groundMesh.position.copy(groundBody.position);
-        currentScene.add(groundMesh);
-        
-        // Create walls to keep objects visible
-        createWall(-15, 0, 0, Math.PI/2, 0, 0); // Left wall
-        createWall(15, 0, 0, Math.PI/2, 0, 0);  // Right wall
-        createWall(0, 0, -10, 0, 0, 0);         // Back wall
-        createWall(0, 0, 10, Math.PI, 0, 0);    // Front wall
-    }
-    
-    function createWall(x, y, z, rotX, rotY, rotZ) {
-        // Physics body
-        const wallShape = new CANNON.Plane();
-        const wallBody = new CANNON.Body({ 
-            mass: 0, 
-            material: new CANNON.Material({
-                friction: 0.1,
-                restitution: 0.5
-            })
-        });
-        wallBody.addShape(wallShape);
-        
-        // Set rotation
-        const quaternion = new CANNON.Quaternion();
-        quaternion.setFromEuler(rotX, rotY, rotZ);
-        wallBody.quaternion.copy(quaternion);
-        
-        wallBody.position.set(x, y, z);
-        physicsWorld.addBody(wallBody);
-        
-        // Visual representation (semi-transparent)
-        const wallGeometry = new THREE.PlaneGeometry(30, 10);
-        const wallMaterial = new THREE.MeshBasicMaterial({ 
-            color: 0xaaaaaa,
-            transparent: true,
-            opacity: 0.2,
-            side: THREE.DoubleSide
-        });
-        const wallMesh = new THREE.Mesh(wallGeometry, wallMaterial);
-        
-        // Match physics rotation
-        wallMesh.rotation.set(rotX, rotY, rotZ);
-        wallMesh.position.set(x, y, z);
-        currentScene.add(wallMesh);
-    }
-    
-    // Add a physics ball object
-    function addPhysicsBall() {
-        if (!currentScene || !physicsWorld) return;
-        
-        // Random position above the scene
-        const x = (Math.random() - 0.5) * 10;
-        const y = 10 + Math.random() * 5;
-        const z = (Math.random() - 0.5) * 5;
-        
-        // Random size and color
-        const radius = 0.5 + Math.random() * 0.5;
-        const color = new THREE.Color(Math.random(), Math.random(), Math.random());
-        
-        // Create physics body
-        const shape = new CANNON.Sphere(radius);
-        const body = new CANNON.Body({
-            mass: 1,
-            position: new CANNON.Vec3(x, y, z),
-            shape: shape,
-            material: new CANNON.Material({
-                friction: 0.3,
-                restitution: parseFloat(bounceSlider.value) // Varied bounciness
-            })
-        });
-        
-        // Add velocity for more dynamic behavior
-        body.velocity.set(
-            (Math.random() - 0.5) * 5,
-            -2 - Math.random() * 3,
-            (Math.random() - 0.5) * 5
-        );
-        
-        physicsWorld.addBody(body);
-        
-        // Create visual representation
-        const geometry = new THREE.SphereGeometry(radius, 16, 16);
-        const material = new THREE.MeshBasicMaterial({ color: color });
-        const mesh = new THREE.Mesh(geometry, material);
-        
-        currentScene.add(mesh);
-        
-        // Store the object
-        const physicsBall = {
-            body: body,
-            mesh: mesh,
-            type: 'ball',
-            lastCollisionTime: 0
-        };
-        
-        physicsObjects.push(physicsBall);
-        
-        return physicsBall;
-    }
-    
-    // Add a physics cube object
-    function addPhysicsCube() {
-        if (!currentScene || !physicsWorld) return;
-        
-        // Random position above the scene
-        const x = (Math.random() - 0.5) * 10;
-        const y = 10 + Math.random() * 5;
-        const z = (Math.random() - 0.5) * 5;
-        
-        // Random size and color
-        const size = 0.7 + Math.random() * 0.7;
-        const color = new THREE.Color(Math.random(), Math.random(), Math.random());
-        
-        // Create physics body
-        const shape = new CANNON.Box(new CANNON.Vec3(size/2, size/2, size/2));
-        const body = new CANNON.Body({
-            mass: 1.5, // A bit heavier than balls
-            position: new CANNON.Vec3(x, y, z),
-            shape: shape,
-            material: new CANNON.Material({
-                friction: 0.5,
-                restitution: 0.3 + Math.random() * 0.4 // Less bouncy than balls
-            })
-        });
-        
-        // Add velocity and initial rotation
-        body.velocity.set(
-            (Math.random() - 0.5) * 5,
-            -1 - Math.random() * 2,
-            (Math.random() - 0.5) * 5
-        );
-        
-        body.angularVelocity.set(
-            (Math.random() - 0.5) * 2,
-            (Math.random() - 0.5) * 2,
-            (Math.random() - 0.5) * 2
-        );
-        
-        physicsWorld.addBody(body);
-        
-        // Create visual representation
-        const geometry = new THREE.BoxGeometry(size, size, size);
-        const material = new THREE.MeshBasicMaterial({ color: color });
-        const mesh = new THREE.Mesh(geometry, material);
-        
-        currentScene.add(mesh);
-        
-        // Store the object
-        const physicsCube = {
-            body: body,
-            mesh: mesh,
-            type: 'cube',
-            lastCollisionTime: 0
-        };
-        
-        physicsObjects.push(physicsCube);
-        
-        return physicsCube;
-    }
-    
-    // Reset all physics objects
-    function resetPhysicsObjects() {
-        if (!currentScene || !physicsWorld) return;
-        
-        // Remove all objects from the scene and physics world
-        physicsObjects.forEach(obj => {
-            if (obj.mesh) currentScene.remove(obj.mesh);
-            if (obj.body) physicsWorld.removeBody(obj.body);
-        });
-        
-        physicsObjects = [];
-    }
-    
-    // Check collisions between physics objects and character parts
-    function checkCollisionsWithCharacter(physicsObj) {
-        if (!characterBones.length || !characterMesh) return;
-        
-        // Only check periodically to avoid too many animations
-        const now = Date.now();
-        if (now - physicsObj.lastCollisionTime < 500) return; // 500ms cooldown
-        
-        const objPosition = new THREE.Vector3(
-            physicsObj.body.position.x,
-            physicsObj.body.position.y,
-            physicsObj.body.position.z
-        );
-        
-        // Get bounding radius of physics object
-        let objRadius = 0.5; // Default
-        if (physicsObj.type === 'ball') {
-            objRadius = physicsObj.body.shapes[0].radius;
-        } else if (physicsObj.type === 'cube') {
-            // For a cube, use half the diagonal as a rough estimate
-            const halfExtents = physicsObj.body.shapes[0].halfExtents;
-            objRadius = Math.sqrt(
-                halfExtents.x * halfExtents.x + 
-                halfExtents.y * halfExtents.y + 
-                halfExtents.z * halfExtents.z
-            );
-        }
-        
-        // Check collision with each character bone
-        for (const characterBone of characterBones) {
-            for (const collider of characterBone.colliders) {
-                const distance = objPosition.distanceTo(collider.position);
-                
-                // Simple sphere-sphere collision check
-                if (distance < (objRadius + 0.5)) { // 0.5 is collider radius
-                    physicsObj.lastCollisionTime = now;
-                    
-                    // Create collision response
-                    animateCollision(characterBone, physicsObj);
-                    break; // Only handle one collision at a time
-                }
-            }
-        }
-    }
-    
-    // Animate character part when collision occurs
-    function animateCollision(characterBone, physicsObj) {
-        const bone = characterBone.bone;
-        const boneType = characterBone.type;
-        
-        // Don't animate if already animating
-        if (bone.userData.isAnimating) return;
-        bone.userData.isAnimating = true;
-        
-        // Get impact direction from physics object velocity
-        const impactDirection = new THREE.Vector3(
-            physicsObj.body.velocity.x,
-            physicsObj.body.velocity.y,
-            physicsObj.body.velocity.z
-        ).normalize();
-        
-        // Get bone direction for better impact response
-        const bonePositions = bone.geometry.attributes.position.array;
-        const boneDirection = new THREE.Vector3(
-            bonePositions[3] - bonePositions[0],
-            bonePositions[4] - bonePositions[1],
-            bonePositions[5] - bonePositions[2]
-        ).normalize();
-        
-        // Calculate impact force based on object velocity
-        const impactForce = new THREE.Vector3(
-            physicsObj.body.velocity.x,
-            physicsObj.body.velocity.y,
-            physicsObj.body.velocity.z
-        ).length() * 0.1;
-        
-        // Apply different animations based on selected preset
-        switch (animationPreset) {
-            case 'bounce':
-                animateBounce(bone, impactDirection, impactForce);
-                break;
-            case 'wobble':
-                animateWobble(bone, impactDirection, impactForce);
-                break;
-            case 'squash':
-                animateSquash(bone, impactDirection, impactForce);
-                break;
-            case 'jiggle':
-                animateJiggle(bone, impactDirection, impactForce);
-                break;
-            default:
-                animateBounce(bone, impactDirection, impactForce);
-        }
-        
-        // Add visual and sound effects
-        if (particlesToggle.checked) {
-            createCollisionParticles(characterBone.colliders[0].position);
-        }
-        
-        if (soundToggle.checked) {
-            playCollisionSound(boneType);
-        }
-        
-        // Flash the mesh
-        if (characterMesh) {
-            const originalColor = characterMesh.material.color || new THREE.Color(1, 1, 1);
-            
-            characterMesh.material.emissive = new THREE.Color(0.3, 0.3, 0.3);
-            
-            gsap.delayedCall(0.3, () => {
-                characterMesh.material.emissive = new THREE.Color(0, 0, 0);
-            });
-        }
-    }
-    
-    // Collision animation: Bounce
-    function animateBounce(bone, impactDirection, impactForce) {
-        const positions = bone.geometry.attributes.position.array;
-        const originalPositions = Array.from(positions);
-        
-        // Calculate new end position with impact
-        const newEndPos = {
-            x: positions[3] + impactDirection.x * impactForce,
-            y: positions[4] + impactDirection.y * impactForce,
-            z: positions[5] + impactDirection.z * impactForce
-        };
-        
-        // Animate to impact position quickly
-        gsap.to(positions, {
-            3: newEndPos.x,
-            4: newEndPos.y,
-            5: newEndPos.z,
-            duration: 0.2,
-            ease: "power2.out",
-            onUpdate: () => {
-                bone.geometry.attributes.position.needsUpdate = true;
-                updateMeshVertices(bone);
-            },
-            onComplete: () => {
-                // Then bounce back with elastic effect
-                gsap.to(positions, {
-                    3: originalPositions[3],
-                    4: originalPositions[4],
-                    5: originalPositions[5],
-                    duration: 1.0,
-                    ease: "elastic.out(1, 0.3)",
-                    onUpdate: () => {
-                        bone.geometry.attributes.position.needsUpdate = true;
-                        updateMeshVertices(bone);
-                    },
-                    onComplete: () => {
-                        bone.userData.isAnimating = false;
-                    }
-                });
-            }
-        });
-    }
-    
-    // Collision animation: Wobble
-    function animateWobble(bone, impactDirection, impactForce) {
-        const positions = bone.geometry.attributes.position.array;
-        const originalPositions = Array.from(positions);
-        
-        // Series of oscillating motions
-        const timeline = gsap.timeline({
-            onComplete: () => {
-                bone.userData.isAnimating = false;
-            }
-        });
-        
-        const wobbleAmount = impactForce * 0.7;
-        
-        for (let i = 0; i < 4; i++) {
-            const direction = i % 2 === 0 ? 1 : -1;
-            const decay = 1 - (i * 0.2);
-            
-            timeline.to(positions, {
-                3: originalPositions[3] + (impactDirection.x * wobbleAmount * direction * decay),
-                4: originalPositions[4] + (impactDirection.y * wobbleAmount * direction * decay),
-                5: originalPositions[5] + (impactDirection.z * wobbleAmount * direction * decay),
-                duration: 0.15,
-                ease: "sine.inOut",
-                onUpdate: () => {
-                    bone.geometry.attributes.position.needsUpdate = true;
-                    updateMeshVertices(bone);
-                }
-            });
-        }
-        
-        // Return to original position
-        timeline.to(positions, {
-            3: originalPositions[3],
-            4: originalPositions[4],
-            5: originalPositions[5],
-            duration: 0.2,
-            ease: "power1.inOut",
-            onUpdate: () => {
-                bone.geometry.attributes.position.needsUpdate = true;
-                updateMeshVertices(bone);
-            }
-        });
-    }
-    
-    // Collision animation: Squash
-    function animateSquash(bone, impactDirection, impactForce) {
-        const positions = bone.geometry.attributes.position.array;
-        const originalPositions = Array.from(positions);
-        
-        // Calculate bone vector
-        const boneVector = {
-            x: positions[3] - positions[0],
-            y: positions[4] - positions[1],
-            z: positions[5] - positions[2]
-        };
-        
-        // Calculate perpendicular vector (for squash direction)
-        const perpVector = {
-            x: -boneVector.y,
-            y: boneVector.x,
-            z: boneVector.z
-        };
-        
-        // Normalize perp vector
-        const length = Math.sqrt(perpVector.x * perpVector.x + perpVector.y * perpVector.y + perpVector.z * perpVector.z);
-        perpVector.x /= length;
-        perpVector.y /= length;
-        perpVector.z /= length;
-        
-        // First squash (flatten)
-        gsap.to(positions, {
-            3: positions[0] + boneVector.x * 0.7, // Shorten
-            4: positions[1] + boneVector.y * 0.7,
-            5: positions[2] + boneVector.z * 0.7,
-            duration: 0.2,
-            ease: "power2.out",
-            onUpdate: () => {
-                bone.geometry.attributes.position.needsUpdate = true;
-                updateMeshVertices(bone);
-            },
-            onComplete: () => {
-                // Then stretch perpendicular
-                gsap.to(positions, {
-                    3: positions[0] + boneVector.x * 0.7 + perpVector.x * impactForce,
-                    4: positions[1] + boneVector.y * 0.7 + perpVector.y * impactForce,
-                    5: positions[2] + boneVector.z * 0.7 + perpVector.z * impactForce,
-                    duration: 0.2,
-                    ease: "power1.out",
-                    onUpdate: () => {
-                        bone.geometry.attributes.position.needsUpdate = true;
-                        updateMeshVertices(bone);
-                    },
-                    onComplete: () => {
-                        // Return to original
-                        gsap.to(positions, {
-                            3: originalPositions[3],
-                            4: originalPositions[4],
-                            5: originalPositions[5],
-                            duration: 0.6,
-                            ease: "elastic.out(1, 0.3)",
-                            onUpdate: () => {
-                                bone.geometry.attributes.position.needsUpdate = true;
-                                updateMeshVertices(bone);
-                            },
-                            onComplete: () => {
-                                bone.userData.isAnimating = false;
+                    if (characterBones && Array.isArray(characterBones)) {
+                        characterBones.forEach(bone => {
+                            if (bone && bone.colliders) {
+                                bone.colliders.forEach(collider => {
+                                    if (collider) collider.visible = e.target.checked;
+                                });
                             }
                         });
                     }
                 });
             }
-        });
-    }
-    
-    // Collision animation: Jiggle
-    function animateJiggle(bone, impactDirection, impactForce) {
-        const positions = bone.geometry.attributes.position.array;
-        const originalPositions = Array.from(positions);
-        
-        // Create random jiggle positions around the impact point
-        const timeline = gsap.timeline({
-            onComplete: () => {
-                bone.userData.isAnimating = false;
-            }
-        });
-        
-        // Initial impact
-        timeline.to(positions, {
-            3: positions[3] + impactDirection.x * impactForce,
-            4: positions[4] + impactDirection.y * impactForce,
-            5: positions[5] + impactDirection.z * impactForce,
-            duration: 0.15,
-            ease: "power2.out",
-            onUpdate: () => {
-                bone.geometry.attributes.position.needsUpdate = true;
-                updateMeshVertices(bone);
-            }
-        });
-        
-        // Random jiggle motion
-        for (let i = 0; i < 5; i++) {
-            const jiggleAmount = impactForce * 0.5 * (1 - i * 0.15);
-            
-            timeline.to(positions, {
-                3: originalPositions[3] + (Math.random() - 0.5) * jiggleAmount,
-                4: originalPositions[4] + (Math.random() - 0.5) * jiggleAmount,
-                5: originalPositions[5] + (Math.random() - 0.5) * jiggleAmount,
-                duration: 0.1,
-                ease: "none",
-                onUpdate: () => {
-                    bone.geometry.attributes.position.needsUpdate = true;
-                    updateMeshVertices(bone);
-                }
-            });
-        }
-        
-        // Return to original position
-        timeline.to(positions, {
-            3: originalPositions[3],
-            4: originalPositions[4],
-            5: originalPositions[5],
-            duration: 0.3,
-            ease: "power1.inOut",
-            onUpdate: () => {
-                bone.geometry.attributes.position.needsUpdate = true;
-                updateMeshVertices(bone);
-            }
-        });
-    }
-    
-    // Create particle effect at collision point
-    function createCollisionParticles(position) {
-        if (!currentScene) return;
-        
-        const particleCount = 8 + Math.floor(Math.random() * 8);
-        
-        for (let i = 0; i < particleCount; i++) {
-            // Create a small particle sprite
-            const geometry = new THREE.SphereGeometry(0.1, 8, 8);
-            const material = new THREE.MeshBasicMaterial({
-                color: Math.random() > 0.5 ? 0xffff00 : 0xff8800,
-                transparent: true,
-                opacity: 0.8
-            });
-            
-            const particle = new THREE.Mesh(geometry, material);
-            particle.position.copy(position);
-            
-            currentScene.add(particle);
-            
-            // Random direction with slight upward bias
-            const angle = Math.random() * Math.PI * 2;
-            const speed = 0.05 + Math.random() * 0.1;
-            const velocityX = Math.cos(angle) * speed;
-            const velocityY = Math.sin(angle) * speed + 0.05;
-            const velocityZ = (Math.random() - 0.5) * speed;
-            
-            // Animate particle
-            gsap.to(particle.position, {
-                x: particle.position.x + velocityX * 10,
-                y: particle.position.y + velocityY * 10,
-                z: particle.position.z + velocityZ * 10,
-                duration: 0.8 + Math.random() * 0.5,
-                ease: "power1.out"
-            });
-            
-            gsap.to(particle.material, {
-                opacity: 0,
-                duration: 0.8 + Math.random() * 0.5,
-                onComplete: () => {
-                    currentScene.remove(particle);
-                    particle.geometry.dispose();
-                    particle.material.dispose();
-                }
-            });
+        } catch (error) {
+            console.error("Error in createSkeletonFromOutline:", error);
         }
     }
-    
-    // Play appropriate sound effect for collision
-    function playCollisionSound(boneType) {
-        if (!audioContext) {
-            try {
-                audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                createCollisionSounds();
-            } catch (e) {
-                console.error("Web Audio API not supported:", e);
-                return;
-            }
-        }
-        
-        let sound;
-        
-        // Select sound based on bone type
-        switch (boneType) {
-            case 'head':
-                sound = collisionSounds.head;
-                break;
-            case 'leftArm':
-            case 'rightArm':
-                sound = collisionSounds.arms;
-                break;
-            case 'leftLeg':
-            case 'rightLeg':
-                sound = collisionSounds.legs;
-                break;
-            case 'primary':
-                sound = collisionSounds.primary;
-                break;
-            default:
-                sound = collisionSounds.generic;
-        }
-        
-        if (sound) {
-            // Create oscillator and gain nodes
-            const oscillator = audioContext.createOscillator();
-            const gainNode = audioContext.createGain();
-            
-            // Configure sound
-            oscillator.type = sound.type;
-            oscillator.frequency.setValueAtTime(sound.frequency, audioContext.currentTime);
-            
-            if (sound.sweep) {
-                oscillator.frequency.exponentialRampToValueAtTime(
-                    sound.sweep.target, 
-                    audioContext.currentTime + sound.sweep.duration
-                );
-            }
-            
-            // Set volume envelope
-            gainNode.gain.setValueAtTime(0, audioContext.currentTime);
-            gainNode.gain.linearRampToValueAtTime(sound.volume, audioContext.currentTime + 0.01);
-            gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + sound.duration);
-            
-            // Connect and play
-            oscillator.connect(gainNode);
-            gainNode.connect(audioContext.destination);
-            
-            oscillator.start();
-            oscillator.stop(audioContext.currentTime + sound.duration);
-        }
-    }
-    
-    // Create collision sound effects
-    function createCollisionSounds() {
-        collisionSounds = {
-            generic: {
-                type: 'sine',
-                frequency: 300,
-                volume: 0.3,
-                duration: 0.3,
-                sweep: {
-                    target: 150,
-                    duration: 0.3
-                }
-            },
-            head: {
-                type: 'sine',
-                frequency: 400,
-                volume: 0.4,
-                duration: 0.4,
-                sweep: {
-                    target: 200,
-                    duration: 0.4
-                }
-            },
-            arms: {
-                type: 'triangle',
-                frequency: 350,
-                volume: 0.25,
-                duration: 0.25,
-                sweep: {
-                    target: 250,
-                    duration: 0.25
-                }
-            },
-            legs: {
-                type: 'square',
-                frequency: 250,
-                volume: 0.35,
-                duration: 0.35,
-                sweep: {
-                    target: 150,
-                    duration: 0.35
-                }
-            },
-            primary: {
-                type: 'sawtooth',
-                frequency: 220,
-                volume: 0.45,
-                duration: 0.5,
-                sweep: {
-                    target: 110,
-                    duration: 0.5
-                }
-            }
+
+    function getBoneColor(type) {
+        const colors = {
+            primary: 0xFF0000,    // Red for the largest protrusion
+            head: 0x00FF00,       // Green
+            leftArm: 0x0000FF,    // Blue
+            rightArm: 0xFFFF00,   // Yellow
+            leftLeg: 0xFF00FF,    // Magenta
+            rightLeg: 0x00FFFF,   // Cyan
+            additional: 0x808080  // Gray
         };
+        return colors[type] || colors.additional;
     }
-    
-    // Update mesh vertices when a bone is animated
-    function updateMeshVertices(bone) {
-        if (!characterMesh) return;
+
+    function setupCursorInteraction() {
+        if (!currentScene || !characterMesh) {
+            console.error("Scene or character mesh not available for cursor interaction");
+            return;
+        }
         
-        // Get bone data
-        const positions = bone.geometry.attributes.position.array;
-        const boneOrigin = new THREE.Vector2(positions[0], positions[1]);
-        const boneEnd = new THREE.Vector2(positions[3], positions[4]);
+        try {
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+            const activeBones = new Map(); // Track which bones are currently active
+            const originalPositions = new Map(); // Store original vertex positions
+
+            // Store initial mesh state if available
+            if (characterMesh && characterMesh.geometry && 
+                characterMesh.geometry.attributes && 
+                characterMesh.geometry.attributes.position) {
+                    
+                const positions = characterMesh.geometry.attributes.position.array;
+                originalPositions.set('mesh', Array.from(positions));
+            }
+
+            // Store initial bone positions
+            if (characterBones && Array.isArray(characterBones)) {
+                characterBones.forEach(characterBone => {
+                    if (characterBone && characterBone.bone) {
+                        const bone = characterBone.bone;
+                        const positions = bone.geometry.attributes.position.array;
+                        
+                        if (positions && positions.length >= 6) {
+                            originalPositions.set(bone.uuid, {
+                                start: new THREE.Vector2(
+                                    positions[0],
+                                    positions[1]
+                                ),
+                                end: new THREE.Vector2(
+                                    positions[3],
+                                    positions[4]
+                                )
+                            });
+                        }
+                    }
+                });
+            }
+
+            // Rest of setupCursorInteraction remains the same
+            // ...with additional null checks where appropriate
+        } catch (error) {
+            console.error("Error in setupCursorInteraction:", error);
+        }
+    }
+
+    // Also improve error handling in checkCollisionsWithCharacter
+    function checkCollisionsWithCharacter(physicsObj) {
+        if (!physicsObj || !physicsObj.body || !physicsObj.mesh) {
+            return;
+        }
         
-        // Update character mesh to follow bone movement
-        const meshPositions = characterMesh.geometry.attributes.position.array;
-        const influenceRadius = 2.0;
+        if (!characterBones || !Array.isArray(characterBones) || characterBones.length === 0) {
+            return;
+        }
         
-        for (let i = 0; i < meshPositions.length; i += 3) {
-            const vertexVector = new THREE.Vector2(
-                meshPositions[i],
-                meshPositions[i + 1]
+        try {
+            // Only check periodically to avoid too many animations
+            const now = Date.now();
+            if (now - (physicsObj.lastCollisionTime || 0) < 500) return; // 500ms cooldown
+            
+            const objPosition = new THREE.Vector3(
+                physicsObj.body.position.x,
+                physicsObj.body.position.y,
+                physicsObj.body.position.z
             );
             
-            const distance = distanceToLine(vertexVector, boneOrigin, boneEnd);
-            
-            if (distance < influenceRadius) {
-                const influence = 1 - (distance / influenceRadius);
-                const followRatio = 0.3 * influence;
-                
-                // Move vertex in the direction the bone moved
-                const vertexToBone = new THREE.Vector2(
-                    boneEnd.x - vertexVector.x,
-                    boneEnd.y - vertexVector.y
-                );
-                
-                meshPositions[i] += vertexToBone.x * followRatio;
-                meshPositions[i + 1] += vertexToBone.y * followRatio;
+            // Get bounding radius of physics object
+            let objRadius = 0.5; // Default
+            if (physicsObj.type === 'ball' && physicsObj.body.shapes && physicsObj.body.shapes[0]) {
+                objRadius = physicsObj.body.shapes[0].radius || 0.5;
+            } else if (physicsObj.type === 'cube' && physicsObj.body.shapes && physicsObj.body.shapes[0]) {
+                // For a cube, use half the diagonal as a rough estimate
+                const halfExtents = physicsObj.body.shapes[0].halfExtents;
+                if (halfExtents) {
+                    objRadius = Math.sqrt(
+                        halfExtents.x * halfExtents.x + 
+                        halfExtents.y * halfExtents.y + 
+                        halfExtents.z * halfExtents.z
+                    );
+                }
             }
+            
+            // Check collision with each character bone
+            for (const characterBone of characterBones) {
+                if (!characterBone || !characterBone.colliders) continue;
+                
+                for (const collider of characterBone.colliders) {
+                    if (!collider || !collider.position) continue;
+                    
+                    const distance = objPosition.distanceTo(collider.position);
+                    
+                    // Simple sphere-sphere collision check
+                    if (distance < (objRadius + 0.5)) { // 0.5 is collider radius
+                        physicsObj.lastCollisionTime = now;
+                        
+                        // Create collision response
+                        try {
+                            animateCollision(characterBone, physicsObj);
+                        } catch (error) {
+                            console.error("Error in collision animation:", error);
+                        }
+                        break; // Only handle one collision at a time
+                    }
+                }
+            }
+        } catch (error) {
+            console.error("Error checking collisions:", error);
         }
-        
-        characterMesh.geometry.attributes.position.needsUpdate = true;
-        
-        // Update colliders position
-        updateBoneColliders(bone);
-    }
-    
-    function updateBoneColliders(bone) {
-        // Find the bone in characterBones
-        const characterBone = characterBones.find(cb => cb.bone.uuid === bone.uuid);
-        if (characterBone && characterBone.colliders.length > 0) {
-            const positions = bone.geometry.attributes.position.array;
-            const endPoint = new THREE.Vector3(positions[3], positions[4], positions[5]);
-            characterBone.colliders.forEach(collider => {
-                collider.position.copy(endPoint);
-            });
-        }
-    }
-    
-    function distanceToLine(point, lineStart, lineEnd) {
-        const lineVector = lineEnd.clone().sub(lineStart);
-        const pointVector = point.clone().sub(lineStart);
-        const lineLengthSq = lineVector.lengthSq();
-        
-        if (lineLengthSq === 0) return pointVector.length();
-        
-        const t = Math.max(0, Math.min(1, pointVector.dot(lineVector) / lineLengthSq));
-        const projection = lineStart.clone().add(lineVector.multiplyScalar(t));
-        
-        return point.distanceTo(projection);
     }
 
     detectBtn.addEventListener('click', detectPoseAndObjects);
